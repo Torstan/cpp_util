@@ -49,6 +49,11 @@ class ImtMap {
 
   const Value* Find(const Key& key) const { return tree_.Find(key); }
 
+  template <typename LookupKey, typename Backend = Tree>
+  auto FindAs(const LookupKey& key) const -> decltype(std::declval<const Backend&>().FindAs(key)) {
+    return tree_.FindAs(key);
+  }
+
   bool Contains(const Key& key) const { return tree_.Contains(key); }
 
   std::optional<ImtMap> Insert(const Key& key, const Value& value) const {

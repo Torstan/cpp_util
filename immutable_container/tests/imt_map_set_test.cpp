@@ -387,6 +387,42 @@ void TestPackedMapAndSetBackends() {
   RequirePackedSetBehavior<BlockSet>("packed block-tree-backed ImtSet");
 }
 
+void TestPackedMapAndSetFindBinaryKeysThroughViews() {
+  using immutable_container::PackedString;
+  using immutable_container::PackedStringLess;
+  using Map = immutable_container::ImtMap<PackedString, PackedString, PackedStringLess>;
+  using Set = immutable_container::ImtSet<PackedString, PackedStringLess>;
+
+  const std::string prefix(32, 'a');
+  const std::string with_nul = prefix + '\0';
+  const std::string with_high_byte = prefix + '\xff';
+  const std::string missing = prefix + '\x80';
+  const auto map = Map{}
+                       .Set(Pms(with_high_byte), Pms("high"))
+                       .Set(Pms(prefix), Pms("prefix"))
+                       .Set(Pms(with_nul), Pms("nul"));
+  const auto updated = map.Set(Pms(with_nul), Pms("updated"));
+  const auto* prefix_value = map.FindAs(std::string_view(prefix));
+  const auto* old_value = map.FindAs(std::string_view(with_nul));
+  const auto* new_value = updated.FindAs(std::string_view(with_nul));
+  Require(prefix_value != nullptr && prefix_value->View() == "prefix",
+          "view lookup matches a prefix exactly");
+  Require(old_value != nullptr && old_value->View() == "nul",
+          "view lookup preserves the old version's value");
+  Require(new_value != nullptr && new_value->View() == "updated",
+          "view lookup distinguishes a NUL suffix");
+  Require(map.FindAs(std::string_view(missing)) == nullptr,
+          "view lookup rejects a different high-byte suffix");
+
+  const auto set = Set{}.Add(Pms(with_high_byte)).Add(Pms(with_nul)).Add(Pms(prefix)).Add(Pms(""));
+  Require(set.ContainsAs(std::string_view{}), "an empty view can find an empty member");
+  Require(set.ContainsAs(std::string_view(with_high_byte)), "view lookup finds a high-byte member");
+  Require(!set.ContainsAs(std::string_view(missing)), "view lookup misses an absent member");
+  const std::vector<PackedString> sorted = {Pms(""), Pms(prefix), Pms(with_nul), Pms(with_high_byte)};
+  RequireEqual(set.ToVector(), sorted,
+               "view lookup uses the same byte order as insertion and traversal");
+}
+
 void TestPackedBlockMapValueStoragePersistence() {
   using PackedString = immutable_container::PackedString;
   using Tree = immutable_container::ImmutableBlockTree<
@@ -489,6 +525,7 @@ int main() {
     TestImtSetFromKeysAcrossBackends();
     TestImtSetStringBackends();
     TestPackedMapAndSetBackends();
+    TestPackedMapAndSetFindBinaryKeysThroughViews();
     TestPackedBlockMapValueStoragePersistence();
     TestImtMapForEachForwardsToTree();
     TestImtMapForEachUntilPropagatesEarlyExit();

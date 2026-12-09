@@ -75,12 +75,7 @@ class PackedString {
   }
 
   friend bool operator<(const PackedString& left, const PackedString& right) noexcept {
-    const std::size_t shared_size = left.Size() < right.Size() ? left.Size() : right.Size();
-    const int compared = std::memcmp(left.Data(), right.Data(), shared_size);
-    if (compared != 0) {
-      return compared < 0;
-    }
-    return left.Size() < right.Size();
+    return left.View() < right.View();
   }
 
 #ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
@@ -203,6 +198,22 @@ class PackedString {
 };
 
 static_assert(sizeof(PackedString) == 16, "PackedString must be 16 bytes");
+
+struct PackedStringLess {
+  using is_transparent = void;
+
+  bool operator()(const PackedString& left, const PackedString& right) const noexcept {
+    return left < right;
+  }
+
+  bool operator()(std::string_view left, const PackedString& right) const noexcept {
+    return left < right.View();
+  }
+
+  bool operator()(const PackedString& left, std::string_view right) const noexcept {
+    return left.View() < right;
+  }
+};
 
 }  // namespace immutable_container
 

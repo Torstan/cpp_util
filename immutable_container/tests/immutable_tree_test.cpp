@@ -307,6 +307,40 @@ void TestIntrusiveRefCountPolicyParameterAndLiveNodes() {
 #endif
 }
 
+struct CountingRefCount {
+  class Counter : public immutable_container::NonAtomicRefCount::Counter {
+   public:
+    void Retain() const {
+      ++operations;
+      immutable_container::NonAtomicRefCount::Counter::Retain();
+    }
+
+    bool Release() const {
+      ++operations;
+      return immutable_container::NonAtomicRefCount::Counter::Release();
+    }
+
+    inline static std::size_t operations = 0;
+  };
+};
+
+void TestFindBorrowsNodesWithoutChangingRefCounts() {
+  using Tree = immutable_container::ImmutableTree<int, std::string,
+                                                  std::less<int>, CountingRefCount>;
+  const auto original = Tree::FromSortedUniqueEntries({{1, "one"}, {2, "two"}, {3, "three"}});
+  const auto updated = original.Set(3, "THREE");
+  const auto before_lookup = CountingRefCount::Counter::operations;
+
+  const auto find = &Tree::Find;
+  const auto* old_value = (original.*find)(3);
+  const auto* new_value = updated.Find(3);
+  Require(old_value != nullptr && *old_value == "three", "old snapshot's value remains readable");
+  Require(new_value != nullptr && *new_value == "THREE", "updated snapshot has the new value");
+  Require(updated.Find(4) == nullptr, "lookup misses above the greatest key");
+  RequireEqual(CountingRefCount::Counter::operations, before_lookup,
+               "Find does not retain or release nodes along the path");
+}
+
 void TestPackedStringTreeNodeLayoutBudget() {
 #ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
   using PackedString = immutable_container::PackedString;
@@ -407,6 +441,7 @@ int main() {
     TestFromSortedUniqueEntriesRejectsInvalidInput();
     TestSharedNodeObservation();
     TestIntrusiveRefCountPolicyParameterAndLiveNodes();
+    TestFindBorrowsNodesWithoutChangingRefCounts();
     TestPackedStringTreeNodeLayoutBudget();
     TestTreeSizePublicTypeAndValue();
     TestForEachOnEmptyTreeDoesNothing();

@@ -8,6 +8,7 @@
 #include <limits>
 #include <optional>
 #include <stdexcept>
+#include <type_traits>
 #ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
 #include <unordered_set>
 #endif
@@ -79,18 +80,17 @@ class ImmutableTree {
 
   int Height() const { return Height(root_); }
 
-  const Value* Find(const Key& key) const {
-    NodePtr node = root_;
-    while (node) {
-      if (Less(key, node->key)) {
-        node = node->left;
-      } else if (Less(node->key, key)) {
-        node = node->right;
-      } else {
-        return &node->value;
-      }
-    }
-    return nullptr;
+  // Keep this tree version alive while using the returned pointer.
+  const Value* Find(const Key& key) const { return FindValue(key); }
+
+  template <typename LookupKey, typename Compare = Comp,
+            typename = typename Compare::is_transparent,
+            std::enable_if_t<
+                std::is_invocable_r_v<bool, const Compare&, const LookupKey&, const Key&> &&
+                std::is_invocable_r_v<bool, const Compare&, const Key&, const LookupKey&>,
+                int> = 0>
+  const Value* FindAs(const LookupKey& key) const {
+    return FindValue(key);
   }
 
   bool Contains(const Key& key) const { return Find(key) != nullptr; }
@@ -177,6 +177,22 @@ class ImmutableTree {
   static std::size_t Size(const NodePtr& node) { return node ? node->size : 0; }
 
   bool Less(const Key& lhs, const Key& rhs) const { return comp_(lhs, rhs); }
+
+  template <typename LookupKey>
+  const Value* FindValue(const LookupKey& key) const {
+    // root_ owns the path for the duration of the lookup.
+    const Node* node = root_.get();
+    while (node) {
+      if (comp_(key, node->key)) {
+        node = node->left.get();
+      } else if (comp_(node->key, key)) {
+        node = node->right.get();
+      } else {
+        return &node->value;
+      }
+    }
+    return nullptr;
+  }
 
   static void ValidateSortedUniqueEntries(const std::vector<Entry>& entries,
                                           const Comp& comp) {

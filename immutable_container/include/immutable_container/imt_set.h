@@ -49,6 +49,12 @@ class ImtSet {
 
   bool Contains(const Key& key) const { return tree_.Contains(key); }
 
+  template <typename LookupKey, typename Backend = Tree>
+  auto ContainsAs(const LookupKey& key) const
+      -> decltype(std::declval<const Backend&>().FindAs(key) != nullptr) {
+    return tree_.FindAs(key) != nullptr;
+  }
+
   std::optional<ImtSet> Insert(const Key& key) const {
     auto next = tree_.Insert(key, UnitValue{});
     if (!next.has_value()) {
