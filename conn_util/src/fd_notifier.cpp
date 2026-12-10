@@ -5,6 +5,8 @@
 
 #include <cerrno>
 #include <cstring>
+#include <string>
+#include <type_traits>
 
 namespace conn_util {
 
@@ -16,6 +18,18 @@ bool SetFdNonBlocking(int fd) {
     return false;
   }
   return fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
+}
+
+std::string SystemErrorMessage(int errnum) {
+  char buf[128] = {};
+  auto format = [&](auto res) -> std::string {
+    if constexpr (std::is_same_v<decltype(res), char*>) {
+      return res != nullptr ? std::string(res) : "errno " + std::to_string(errnum);
+    } else {
+      return res == 0 ? std::string(buf) : "errno " + std::to_string(errnum);
+    }
+  };
+  return format(strerror_r(errnum, buf, sizeof(buf)));
 }
 
 }  // namespace
@@ -74,7 +88,7 @@ Status FdNotifier::notify() {
     if (n == 0) {
       return Status::IoError("zero-byte notifier write");
     }
-    return Status::IoError(std::strerror(errno));
+    return Status::IoError(SystemErrorMessage(errno));
   }
 }
 
@@ -98,7 +112,7 @@ Status FdNotifier::drain() {
     if (errno == EAGAIN || errno == EWOULDBLOCK) {
       return Status::Ok();
     }
-    return Status::IoError(std::strerror(errno));
+    return Status::IoError(SystemErrorMessage(errno));
   }
 }
 

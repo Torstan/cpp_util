@@ -1,5 +1,6 @@
 #include <fcntl.h>
 #include <poll.h>
+#include <unistd.h>
 
 #include <iostream>
 #include <stdexcept>
@@ -77,6 +78,16 @@ void TestRepeatedNotifyIsCoalescedAndDrained() {
   Require(!IsReadableNow(notifier.readFd()), "drain clears all notifications");
 }
 
+void TestDrainErrorReportsMessage() {
+  conn_util::FdNotifier notifier;
+  Require(notifier.valid(), "notifier is valid");
+  Require(close(notifier.readFd()) == 0, "close read fd to trigger EBADF");
+  const conn_util::Status status = notifier.drain();
+  Require(status.code() == conn_util::StatusCode::kIoError,
+          "drain on closed fd returns IoError");
+  Require(!status.message().empty(), "drain IoError includes system error text");
+}
+
 }  // namespace
 
 int main() {
@@ -84,6 +95,7 @@ int main() {
     TestNotifierStartsValidAndEmpty();
     TestNotifyMakesReadFdReadableAndDrainClearsIt();
     TestRepeatedNotifyIsCoalescedAndDrained();
+    TestDrainErrorReportsMessage();
     std::cout << "fd_notifier_test passed\n";
     return 0;
   } catch (const std::exception& e) {

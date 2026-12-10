@@ -82,7 +82,18 @@ class ImtSet {
     if (!next.has_value()) {
       return std::nullopt;
     }
-    return ImtSet(*next);
+    return ImtSet(std::move(*next));
+  }
+
+  template <typename Backend = Tree,
+            typename = decltype(std::declval<const Backend&>().InsertView(
+                std::string_view{}, UnitValue{}))>
+  std::optional<ImtSet> InsertView(std::string_view key) const {
+    auto next = tree_.InsertView(key, UnitValue{});
+    if (!next.has_value()) {
+      return std::nullopt;
+    }
+    return ImtSet(std::move(*next));
   }
 
   std::optional<ImtSet> Erase(const Key& key) const {
@@ -90,7 +101,17 @@ class ImtSet {
     if (!next.has_value()) {
       return std::nullopt;
     }
-    return ImtSet(*next);
+    return ImtSet(std::move(*next));
+  }
+
+  template <typename Backend = Tree,
+            typename = decltype(std::declval<const Backend&>().EraseView(std::string_view{}))>
+  std::optional<ImtSet> EraseView(std::string_view key) const {
+    auto next = tree_.EraseView(key);
+    if (!next.has_value()) {
+      return std::nullopt;
+    }
+    return ImtSet(std::move(*next));
   }
 
   template <typename ForwardIt, typename Backend = Tree,

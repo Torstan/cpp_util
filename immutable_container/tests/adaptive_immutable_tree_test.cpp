@@ -1,5 +1,8 @@
 #include <atomic>
+#include <cstdlib>
 #include <iostream>
+#include <limits>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -9,6 +12,33 @@
 #include "immutable_container/adaptive_immutable_tree.h"
 #include "immutable_container/imt_map.h"
 #include "immutable_container/imt_set.h"
+
+namespace {
+thread_local std::size_t g_alloc_count = 0;
+}
+
+void* operator new(std::size_t n) {
+  ++g_alloc_count;
+  if (void* p = std::malloc(n ? n : 1)) return p;
+  throw std::bad_alloc();
+}
+void* operator new[](std::size_t n) { return ::operator new(n); }
+void* operator new(std::size_t n, std::align_val_t align) {
+  ++g_alloc_count;
+  void* p = nullptr;
+  const std::size_t a = std::max(static_cast<std::size_t>(align), sizeof(void*));
+  if (posix_memalign(&p, a, n ? n : 1) == 0 && p) return p;
+  throw std::bad_alloc();
+}
+void* operator new[](std::size_t n, std::align_val_t align) { return ::operator new(n, align); }
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete[](void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+void operator delete(void* p, std::align_val_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::align_val_t) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t, std::align_val_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t, std::align_val_t) noexcept { std::free(p); }
 
 namespace immutable_container {
 using ViewHashTree = AdaptiveImmutableTree<PackedString, PackedString>;
@@ -99,20 +129,102 @@ void LookupUsesOriginalKey() {
         "score lookup honors the same comparator before and after promotion");
 }
 
+struct GenericViewLess {
+  using is_transparent = void;
+  template <typename A, typename B>
+  bool operator()(const A& a, const B& b) const {
+    auto to_view = [](const auto& x) -> std::string_view {
+      if constexpr (std::is_same_v<std::decay_t<decltype(x)>, PackedString>) return x.View();
+      else return std::string_view(x);
+    };
+    return to_view(a) < to_view(b);
+  }
+};
+
+void NullCStringLookup() {
+  const char* empty = nullptr;
+  const auto hash = Adaptive<PackedString>{}.Set("", "empty").Set("a", "one");
+  const auto promoted_hash = hash.Set("b", "two");
+  Check(hash.FindView(empty) == "empty" && promoted_hash.FindView(empty) == "empty",
+        "a null C string finds the empty hash key before and after promotion");
+
+  const auto scores = Adaptive<double>{}.Set("", 3.5).Set("a", 1.);
+  const auto promoted_scores = scores.Set("b", 2.);
+  const auto* compact_score = scores.FindAs(empty);
+  const auto* promoted_score = promoted_scores.FindAs(empty);
+  Check(compact_score && *compact_score == 3.5 && promoted_score && *promoted_score == 3.5,
+        "a null C string finds the empty score key before and after promotion");
+
+  using Generic = Adaptive<PackedString, CompactPolicy<2, 256>, GenericViewLess>;
+  const auto generic_compact = Generic{}.Set("", "empty").Set("a", "one");
+  const auto generic_promoted = generic_compact.Set("b", "two");
+  Check(generic_compact.FindView(empty) == "empty" && generic_promoted.FindView(empty) == "empty",
+        "generic transparent comparator handles null C string before and after promotion");
+}
+
+void OversizeViewComparison() {
+  using Block = CompactBlock<PackedString, PackedString, NonAtomicRefCount, std::uint16_t>;
+  struct SizeViewLess {
+    bool operator()(const PackedString& a, const PackedString& b) const { return a.Size() < b.Size(); }
+    bool operator()(std::string_view a, const PackedString& b) const { return a.size() < b.Size(); }
+    bool operator()(const PackedString& a, std::string_view b) const { return a.Size() < b.size(); }
+    bool operator()(std::string_view a, std::string_view b) const { return a.size() < b.size(); }
+  };
+  struct KeyViewOnlyLess {
+    bool operator()(const PackedString& a, const PackedString& b) const { return a.Size() < b.Size(); }
+    bool operator()(std::string_view a, const PackedString& b) const { return a.size() < b.Size(); }
+    bool operator()(const PackedString& a, std::string_view b) const { return a.Size() < b.size(); }
+  };
+  const char dummy = 'a';
+  const std::size_t huge = std::size_t{std::numeric_limits<std::uint32_t>::max()} + 10;
+  const std::string_view h1(&dummy, huge), h2(&dummy, huge + 10);
+  Check(Block::Less(SizeViewLess{}, h1, h2) && !Block::Less(SizeViewLess{}, h2, h1),
+        "dual oversize views use view-view comparator when available");
+  bool threw = false;
+  try {
+    (void)Block::Less(KeyViewOnlyLess{}, h1, h2);
+  } catch (const std::length_error&) {
+    threw = true;
+  }
+  Check(threw, "dual oversize views throw when comparator cannot compare two views");
+}
+
 struct SameKeyLess {
   template <typename K>
   bool operator()(const K& left, const K& right) const { return left.View() < right.View(); }
 };
 
+struct CopyAssignOnlyLess {
+  CopyAssignOnlyLess() = default;
+  CopyAssignOnlyLess(const CopyAssignOnlyLess&) = default;
+  CopyAssignOnlyLess& operator=(const CopyAssignOnlyLess&) = default;
+  CopyAssignOnlyLess& operator=(CopyAssignOnlyLess&&) = delete;
+  bool operator()(const PackedString& a, const PackedString& b) const { return a < b; }
+};
+
 void WritesAcceptKeyComparators() {
   using Opaque = Adaptive<double, CompactPolicy<2, 256>, SameKeyLess>;
+  static_assert(std::is_copy_assignable_v<Opaque> && std::is_move_assignable_v<Opaque>);
   const auto small = Opaque{}.Set("b", 2.).Set("a", 1.);
   Check(small.Contains("b") && small.Size() == 2, "ordinary writes require only key comparison");
+
+  using CopyOnly = Adaptive<double, CompactPolicy<2, 256>, CopyAssignOnlyLess>;
+  using CopyOnlyAvl = ImmutableTree<PackedString, double, CopyAssignOnlyLess, Counted>;
+  static_assert(std::is_copy_assignable_v<CopyOnly> == std::is_copy_assignable_v<CopyOnlyAvl>);
+  static_assert(std::is_move_assignable_v<CopyOnly> == std::is_move_assignable_v<CopyOnlyAvl>);
+  static_assert(std::is_copy_assignable_v<CopyOnly>);
+  CopyOnly a = CopyOnly{}.Set("a", 1.);
+  const CopyOnly b = CopyOnly{}.Set("b", 2.);
+  a = b;
+  Check(*a.Find("b") == 2. && !a.Contains("a"), "copy-assignable-only comparator supports copy assignment");
+  a = CopyOnly{}.Set("c", 3.);
+  Check(*a.Find("c") == 3. && !a.Contains("b"), "rvalue falls back to copy assignment like ImmutableTree");
 
   auto order = [descending = true](const PackedString& a, const PackedString& b) {
     return descending ? b < a : a < b;
   };
   using Ordered = Adaptive<double, CompactPolicy<1, 256>, decltype(order)>;
+  static_assert(!std::is_copy_assignable_v<Ordered> && !std::is_move_assignable_v<Ordered>);
   const auto one = Ordered::FromSortedUniqueEntries({{"a", 1.}}, order);
   const auto two = one.Insert("b", 2.).value();
   const auto updated = two.Update("a", 3.).value();
@@ -245,6 +357,84 @@ void BatchErase() {
         "emptying an AVL in one batch resets the storage policy");
 }
 
+void NullCStringBatchErase() {
+  const auto compact = Adaptive<PackedString>{}.Set("", "empty").Set("a", "one");
+  const auto promoted = compact.Set("b", "two");
+  const std::vector<const char*> remove{nullptr, "missing"};
+  for (const auto* version : {&compact, &promoted}) {
+    const auto kept = version->EraseBatch(remove.begin(), remove.end());
+    Check(!kept.Contains("") && kept.FindView("a") == "one" && version->FindView("") == "empty",
+          "batch erasure removes the empty key without changing the original version");
+  }
+}
+
+void ViewSingleKeyAndAvlBatchZeroTempAllocs() {
+  using HTree = Adaptive<PackedString, CompactPolicy<4, 512>>;
+  using HMap = ImtMap<PackedString, PackedString, PackedStringLess, Counted, HTree>;
+  using STree = Adaptive<UnitValue, CompactPolicy<2, 512>>;
+  using SSet = ImtSet<PackedString, PackedStringLess, Counted, STree>;
+  using ZTree = Adaptive<double, CompactPolicy<2, 512>>;
+  using ZMap = ImtMap<PackedString, double, PackedStringLess, Counted, ZTree>;
+
+  const std::string long_k1(32, 'k');
+  const std::string long_k2(32, 'm');
+  const std::string long_k3(32, 'p');
+  const std::string long_missing(32, 'z');
+  const std::string long_v1(64, 'v');
+  const std::string long_v2(64, 'w');
+
+  // Compact hash SetView allocates only the CompactBlock itself (1 allocation).
+  HMap h;
+  std::size_t before = g_alloc_count;
+  h = h.SetView(long_k1, long_v1);
+  Check(g_alloc_count - before == 1, "compact hash SetView does not allocate temp PackedStrings");
+  before = g_alloc_count;
+  h = h.SetView(long_k1, long_v2);
+  Check(g_alloc_count - before == 1 && h.FindView(long_k1) == long_v2,
+        "compact hash overwrite SetView allocates only one block");
+
+  // Compact & promoted set InsertView duplicate and EraseView/EraseBatch miss allocate 0.
+  SSet s = SSet{}.InsertView(long_k1).value();
+  before = g_alloc_count;
+  Check(!s.InsertView(long_k1).has_value() && g_alloc_count == before,
+        "compact set duplicate InsertView allocates nothing");
+  const std::vector<std::string_view> missing_batch{long_missing, long_k3};
+  before = g_alloc_count;
+  Check(!s.EraseView(long_missing).has_value() && g_alloc_count == before,
+        "compact set missing EraseView allocates nothing");
+
+  // Promote set to AVL (limit is 2 entries).
+  s = s.InsertView(long_k2).value().InsertView(long_k3).value();
+  before = g_alloc_count;
+  Check(!s.InsertView(long_k1).has_value() && g_alloc_count == before,
+        "AVL set duplicate InsertView allocates nothing");
+  const std::vector<std::string_view> dup_batch{long_k1, long_k2};
+  before = g_alloc_count;
+  auto s_same = s.InsertBatchViews(dup_batch.size(), [&](std::size_t i) { return dup_batch[i]; });
+  Check(s_same.Size() == s.Size() && g_alloc_count == before,
+        "AVL set duplicate InsertBatchViews allocates nothing");
+  const std::vector<std::string_view> miss_only{long_missing, std::string_view("absent-long-member-1234567890")};
+  before = g_alloc_count;
+  auto s_erased_miss = s.EraseBatch(miss_only.begin(), miss_only.end());
+  Check(s_erased_miss.Size() == s.Size() && g_alloc_count == before,
+        "AVL set missing EraseBatch allocates nothing");
+  before = g_alloc_count;
+  auto s_erased_one = s.EraseBatch(missing_batch.begin(), missing_batch.begin() + 1);
+  Check(s_erased_one.Size() == s.Size() && g_alloc_count == before,
+        "AVL set single-element missing EraseBatch allocates nothing");
+
+  // ZSet SetView on compact allocates 1 block, and on AVL overwrites without allocating key.
+  ZMap z;
+  before = g_alloc_count;
+  z = z.SetView(long_k1, 1.5);
+  Check(g_alloc_count - before == 1 && *z.FindAs(std::string_view(long_k1)) == 1.5,
+        "compact zset SetView allocates only one block");
+  z = z.SetView(long_k2, 2.5).SetView(long_k3, 3.5);
+  z = z.SetView(long_k1, 9.5);
+  Check(*z.FindAs(std::string_view(long_k1)) == 9.5,
+        "AVL zset SetView updates existing member");
+}
+
 void ConcurrentSnapshots() {
   using T = Adaptive<PackedString>;
   const T old = T{}.Set("a", "original");
@@ -267,6 +457,8 @@ int main() {
     static_assert(sizeof(ImmutableTree<PackedString, double, PackedStringLess>) == 8);
     static_assert(sizeof(Adaptive<double>) == 16);
     LookupUsesOriginalKey();
+    NullCStringLookup();
+    OversizeViewComparison();
     WritesAcceptKeyComparators();
     CheckThresholds(PackedString(""), 22);
     CheckThresholds(UnitValue{}, 20);
@@ -274,6 +466,8 @@ int main() {
     HashViewsAndBatch();
     ScoresSetsAndLargeOffsets();
     BatchErase();
+    NullCStringBatchErase();
+    ViewSingleKeyAndAvlBatchZeroTempAllocs();
     ConcurrentSnapshots();
     Check(Counted::Counter::live == 0, "all compact blocks and tree nodes released");
     std::cout << "adaptive_immutable_tree_test passed\n";

@@ -26,6 +26,19 @@ namespace detail {
 // C++17 tuple storage applies empty-base optimization to an empty comparator.
 template <typename T, typename Comp>
 using CompressedPair = std::tuple<T, Comp>;
+
+template <typename Lookup>
+std::string_view StringLookupView(const Lookup& key) {
+  using Text = std::decay_t<Lookup>;
+  if constexpr (std::is_same_v<Text, char*> || std::is_same_v<Text, const char*> ||
+                std::is_null_pointer_v<Text>) {
+    // PackedString accepts a null C string as an empty key.
+    const char* text = key;
+    return text ? std::string_view(text) : std::string_view{};
+  } else {
+    return std::string_view(key);
+  }
+}
 }  // namespace detail
 
 template <typename Key, typename Value, typename Comp = std::less<Key>,
@@ -122,7 +135,7 @@ class ImmutableTree {
     if (!new_root.has_value()) {
       return std::nullopt;
     }
-    return ImmutableTree(*new_root, Compare());
+    return ImmutableTree(std::move(*new_root), Compare());
   }
 
   std::optional<ImmutableTree> Update(const Key& key, const Value& value) const {
@@ -130,7 +143,7 @@ class ImmutableTree {
     if (!new_root.has_value()) {
       return std::nullopt;
     }
-    return ImmutableTree(*new_root, Compare());
+    return ImmutableTree(std::move(*new_root), Compare());
   }
 
   std::optional<ImmutableTree> Erase(const Key& key) const {
@@ -138,7 +151,7 @@ class ImmutableTree {
     if (!new_root.has_value()) {
       return std::nullopt;
     }
-    return ImmutableTree(*new_root, Compare());
+    return ImmutableTree(std::move(*new_root), Compare());
   }
 
   ImmutableTree Set(const Key& key, const Value& value) const {
@@ -207,15 +220,22 @@ class ImmutableTree {
   bool Less(const Key& lhs, const Key& rhs) const { return Compare()(lhs, rhs); }
 
   // Keep heterogeneous comparator overloads, including ones for character arrays.
+  // Normalize pointer C strings before generic overloads so nullptr stays safe.
   template <typename Lookup>
   static decltype(auto) ComparableKey(const Lookup& key) {
-    if constexpr (std::is_invocable_r_v<bool, const Comp&, const Lookup&, const Key&> &&
-                  std::is_invocable_r_v<bool, const Comp&, const Key&, const Lookup&>) {
+    constexpr bool is_c_string_ptr =
+        std::is_same_v<Lookup, char*> || std::is_same_v<Lookup, const char*> ||
+        std::is_null_pointer_v<Lookup>;
+    constexpr bool accepts_view =
+        std::is_invocable_r_v<bool, const Comp&, std::string_view, const Key&> &&
+        std::is_invocable_r_v<bool, const Comp&, const Key&, std::string_view>;
+    if constexpr (is_c_string_ptr && accepts_view) {
+      return detail::StringLookupView(key);
+    } else if constexpr (std::is_invocable_r_v<bool, const Comp&, const Lookup&, const Key&> &&
+                         std::is_invocable_r_v<bool, const Comp&, const Key&, const Lookup&>) {
       return (key);
-    } else if constexpr (std::is_convertible_v<const Lookup&, std::string_view> &&
-                         std::is_invocable_r_v<bool, const Comp&, std::string_view, const Key&> &&
-                         std::is_invocable_r_v<bool, const Comp&, const Key&, std::string_view>) {
-      return std::string_view(key);
+    } else if constexpr (std::is_convertible_v<const Lookup&, std::string_view> && accepts_view) {
+      return detail::StringLookupView(key);
     } else {
       return Key(key);
     }
@@ -289,7 +309,7 @@ class ImmutableTree {
     return MakeNode(pivot->key, pivot->value, pivot->left, new_right);
   }
 
-  NodePtr Balance(const NodePtr& node) const {
+  NodePtr Balance(NodePtr node) const {
     if (!node) {
       return nullptr;
     }
@@ -298,7 +318,7 @@ class ImmutableTree {
     if (factor > 1) {
       if (BalanceFactor(node->left) < 0) {
         NodePtr new_left = RotateLeft(node->left);
-        return RotateRight(MakeNode(node->key, node->value, new_left, node->right));
+        return RotateRight(MakeNode(node->key, node->value, std::move(new_left), node->right));
       }
       return RotateRight(node);
     }
@@ -306,7 +326,7 @@ class ImmutableTree {
     if (factor < -1) {
       if (BalanceFactor(node->right) > 0) {
         NodePtr new_right = RotateRight(node->right);
-        return RotateLeft(MakeNode(node->key, node->value, node->left, new_right));
+        return RotateLeft(MakeNode(node->key, node->value, node->left, std::move(new_right)));
       }
       return RotateLeft(node);
     }
@@ -314,67 +334,70 @@ class ImmutableTree {
     return node;
   }
 
-  std::optional<NodePtr> InsertNode(const NodePtr& node, const Key& key,
-                                    const Value& value) const {
+  template <typename LookupKey, typename NodeValue>
+  std::optional<NodePtr> InsertNode(const NodePtr& node, const LookupKey& key,
+                                    const NodeValue& value) const {
     if (!node) {
       return MakeNode(key, value, nullptr, nullptr);
     }
 
-    if (Less(key, node->key)) {
+    if (Compare()(key, node->key)) {
       auto new_left = InsertNode(node->left, key, value);
       if (!new_left.has_value()) {
         return std::nullopt;
       }
-      return Balance(MakeNode(node->key, node->value, *new_left, node->right));
+      return Balance(MakeNode(node->key, node->value, std::move(*new_left), node->right));
     }
 
-    if (Less(node->key, key)) {
+    if (Compare()(node->key, key)) {
       auto new_right = InsertNode(node->right, key, value);
       if (!new_right.has_value()) {
         return std::nullopt;
       }
-      return Balance(MakeNode(node->key, node->value, node->left, *new_right));
+      return Balance(MakeNode(node->key, node->value, node->left, std::move(*new_right)));
     }
 
     return std::nullopt;
   }
 
-  std::optional<NodePtr> UpdateNode(const NodePtr& node, const Key& key,
-                                    const Value& value) const {
+  template <typename LookupKey, typename NodeValue>
+  std::optional<NodePtr> UpdateNode(const NodePtr& node, const LookupKey& key,
+                                    const NodeValue& value) const {
     if (!node) {
       return std::nullopt;
     }
 
-    if (Less(key, node->key)) {
+    if (Compare()(key, node->key)) {
       auto new_left = UpdateNode(node->left, key, value);
       if (!new_left.has_value()) {
         return std::nullopt;
       }
-      return Balance(MakeNode(node->key, node->value, *new_left, node->right));
+      return Balance(MakeNode(node->key, node->value, std::move(*new_left), node->right));
     }
 
-    if (Less(node->key, key)) {
+    if (Compare()(node->key, key)) {
       auto new_right = UpdateNode(node->right, key, value);
       if (!new_right.has_value()) {
         return std::nullopt;
       }
-      return Balance(MakeNode(node->key, node->value, node->left, *new_right));
+      return Balance(MakeNode(node->key, node->value, node->left, std::move(*new_right)));
     }
 
     return Balance(MakeNode(node->key, value, node->left, node->right));
   }
 
-  NodePtr SetNode(const NodePtr& node, const Key& key, const Value& value) const {
+  template <typename LookupKey, typename NodeValue>
+  NodePtr SetNode(const NodePtr& node, const LookupKey& key, const NodeValue& value) const {
     if (!node) {
       return MakeNode(key, value, nullptr, nullptr);
     }
 
-    if (Less(key, node->key)) {
+    if (Compare()(key, node->key)) {
       return Balance(MakeNode(node->key, node->value, SetNode(node->left, key, value),
                               node->right));
     }
 
-    if (Less(node->key, key)) {
+    if (Compare()(node->key, key)) {
       return Balance(MakeNode(node->key, node->value, node->left,
                               SetNode(node->right, key, value)));
     }
@@ -397,25 +420,26 @@ class ImmutableTree {
     return Balance(MakeNode(node->key, node->value, EraseMin(node->left), node->right));
   }
 
-  std::optional<NodePtr> EraseNode(const NodePtr& node, const Key& key) const {
+  template <typename LookupKey>
+  std::optional<NodePtr> EraseNode(const NodePtr& node, const LookupKey& key) const {
     if (!node) {
       return std::nullopt;
     }
 
-    if (Less(key, node->key)) {
+    if (Compare()(key, node->key)) {
       auto new_left = EraseNode(node->left, key);
       if (!new_left.has_value()) {
         return std::nullopt;
       }
-      return Balance(MakeNode(node->key, node->value, *new_left, node->right));
+      return Balance(MakeNode(node->key, node->value, std::move(*new_left), node->right));
     }
 
-    if (Less(node->key, key)) {
+    if (Compare()(node->key, key)) {
       auto new_right = EraseNode(node->right, key);
       if (!new_right.has_value()) {
         return std::nullopt;
       }
-      return Balance(MakeNode(node->key, node->value, node->left, *new_right));
+      return Balance(MakeNode(node->key, node->value, node->left, std::move(*new_right)));
     }
 
     if (!node->left) {
@@ -427,7 +451,7 @@ class ImmutableTree {
 
     NodePtr successor = FindMin(node->right);
     NodePtr new_right = EraseMin(node->right);
-    return Balance(MakeNode(successor->key, successor->value, node->left, new_right));
+    return Balance(MakeNode(successor->key, successor->value, node->left, std::move(new_right)));
   }
 
   static void AppendInOrder(const NodePtr& node, std::vector<std::pair<Key, Value>>* result) {

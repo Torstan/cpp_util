@@ -2,8 +2,6 @@
 
 #include <arpa/inet.h>
 
-#include <cerrno>
-#include <cstdlib>
 #include <cstring>
 
 namespace conn_util {
@@ -18,11 +16,18 @@ bool Endpoint::parse(const std::string& text, Endpoint* out) {
     return false;
   }
 
-  errno = 0;
-  char* end = nullptr;
-  const long port = std::strtol(text.c_str() + colon + 1, &end, 10);
-  if (errno != 0 || end == nullptr || *end != '\0' || port <= 0 ||
-      port > 65535) {
+  unsigned long port = 0;
+  for (std::size_t i = colon + 1; i < text.size(); ++i) {
+    const char ch = text[i];
+    if (ch < '0' || ch > '9') {
+      return false;
+    }
+    port = port * 10 + static_cast<unsigned long>(ch - '0');
+    if (port > 65535) {
+      return false;
+    }
+  }
+  if (port == 0) {
     return false;
   }
 

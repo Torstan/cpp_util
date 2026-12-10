@@ -324,6 +324,29 @@ struct CountingRefCount {
   };
 };
 
+void TestInsertUpdateEraseMoveWithoutExtraRefCounts() {
+  using Tree = immutable_container::ImmutableTree<int, std::string,
+                                                  std::less<int>, CountingRefCount>;
+  Tree empty;
+  const auto before_insert = CountingRefCount::Counter::operations;
+  auto one = empty.Insert(1, "one");
+  Require(one.has_value(), "insert into empty tree succeeds");
+  RequireEqual(CountingRefCount::Counter::operations, before_insert,
+               "ImmutableTree::Insert moves root without extra Retain/Release");
+
+  const auto before_update = CountingRefCount::Counter::operations;
+  auto updated = one->Update(1, "ONE");
+  Require(updated.has_value(), "update single-node tree succeeds");
+  RequireEqual(CountingRefCount::Counter::operations, before_update,
+               "ImmutableTree::Update moves root without extra Retain/Release");
+
+  const auto before_erase = CountingRefCount::Counter::operations;
+  auto erased = updated->Erase(1);
+  Require(erased.has_value() && erased->Empty(), "erase single-node tree succeeds");
+  RequireEqual(CountingRefCount::Counter::operations, before_erase,
+               "ImmutableTree::Erase moves empty root without extra Retain/Release");
+}
+
 void TestFindBorrowsNodesWithoutChangingRefCounts() {
   using Tree = immutable_container::ImmutableTree<int, std::string,
                                                   std::less<int>, CountingRefCount>;
@@ -442,6 +465,7 @@ int main() {
     TestSharedNodeObservation();
     TestIntrusiveRefCountPolicyParameterAndLiveNodes();
     TestFindBorrowsNodesWithoutChangingRefCounts();
+    TestInsertUpdateEraseMoveWithoutExtraRefCounts();
     TestPackedStringTreeNodeLayoutBudget();
     TestTreeSizePublicTypeAndValue();
     TestForEachOnEmptyTreeDoesNothing();

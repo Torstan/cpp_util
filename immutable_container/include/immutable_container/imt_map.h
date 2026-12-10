@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <functional>
 #include <optional>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -83,7 +84,7 @@ class ImtMap {
     if (!next.has_value()) {
       return std::nullopt;
     }
-    return ImtMap(*next);
+    return ImtMap(std::move(*next));
   }
 
   std::optional<ImtMap> Update(const Key& key, const Value& value) const {
@@ -91,7 +92,7 @@ class ImtMap {
     if (!next.has_value()) {
       return std::nullopt;
     }
-    return ImtMap(*next);
+    return ImtMap(std::move(*next));
   }
 
   std::optional<ImtMap> Erase(const Key& key) const {
@@ -99,7 +100,17 @@ class ImtMap {
     if (!next.has_value()) {
       return std::nullopt;
     }
-    return ImtMap(*next);
+    return ImtMap(std::move(*next));
+  }
+
+  template <typename Backend = Tree,
+            typename = decltype(std::declval<const Backend&>().EraseView(std::string_view{}))>
+  std::optional<ImtMap> EraseView(std::string_view key) const {
+    auto next = tree_.EraseView(key);
+    if (!next.has_value()) {
+      return std::nullopt;
+    }
+    return ImtMap(std::move(*next));
   }
 
   template <typename ForwardIt, typename Backend = Tree,
@@ -111,6 +122,13 @@ class ImtMap {
 
   ImtMap Set(const Key& key, const Value& value) const {
     return ImtMap(tree_.Set(key, value));
+  }
+
+  template <typename ViewVal, typename Backend = Tree,
+            typename = decltype(std::declval<const Backend&>().SetView(
+                std::string_view{}, std::declval<const ViewVal&>()))>
+  ImtMap SetView(std::string_view key, const ViewVal& value) const {
+    return ImtMap(tree_.SetView(key, value));
   }
 
   template <typename Backend = Tree,
@@ -202,8 +220,14 @@ class ImtMap<Key, PackedString, Comp, RefCountPolicy,
   std::optional<ImtMap> Erase(const Key& key) const {
     return FromOptionalTree(tree_.Erase(key));
   }
+  std::optional<ImtMap> EraseView(std::string_view key) const {
+    return FromOptionalTree(tree_.EraseView(key));
+  }
   ImtMap Set(const Key& key, const PackedString& value) const {
     return ImtMap(tree_.Set(key, value));
+  }
+  ImtMap SetView(std::string_view key, std::string_view value) const {
+    return ImtMap(tree_.SetView(key, value));
   }
   ImtMap SetBatch(const std::vector<Entry>& entries) const {
     return ImtMap(tree_.SetBatch(entries));
@@ -232,9 +256,9 @@ class ImtMap<Key, PackedString, Comp, RefCountPolicy,
 
  private:
   explicit ImtMap(Tree tree) : tree_(std::move(tree)) {}
-  static std::optional<ImtMap> FromOptionalTree(const std::optional<Tree>& tree) {
+  static std::optional<ImtMap> FromOptionalTree(std::optional<Tree> tree) {
     if (!tree) return std::nullopt;
-    return ImtMap(*tree);
+    return ImtMap(std::move(*tree));
   }
   Tree tree_;
 };

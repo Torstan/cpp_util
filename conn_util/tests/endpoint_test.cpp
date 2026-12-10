@@ -54,6 +54,14 @@ void TestParseRejectsInvalidText() {
           "reject non-numeric port");
   Require(!conn_util::Endpoint::parse("127.0.0.1:12x", &endpoint),
           "reject trailing port bytes");
+  Require(!conn_util::Endpoint::parse("127.0.0.1: 80", &endpoint),
+          "reject leading whitespace in port");
+  Require(!conn_util::Endpoint::parse("127.0.0.1:+80", &endpoint),
+          "reject plus sign in port");
+  Require(!conn_util::Endpoint::parse("127.0.0.1:-1", &endpoint),
+          "reject negative port");
+  Require(!conn_util::Endpoint::parse("127.0.0.1:80 ", &endpoint),
+          "reject trailing whitespace in port");
   Require(!conn_util::Endpoint::parse("127.0.0.1:1", nullptr),
           "reject null output pointer");
 

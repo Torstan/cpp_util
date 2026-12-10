@@ -42,6 +42,7 @@ void RequirePackedMapBehavior(const std::string& label) {
   static_assert(std::is_same_v<decltype(&Map::Find), const String* (Map::*)(const String&) const>);
   static_assert(std::is_same_v<decltype(&Map::Set), Map (Map::*)(const String&, const String&) const>);
   static_assert(std::is_same_v<decltype(&Map::Size), std::size_t (Map::*)() const>);
+  static_assert(std::is_same_v<decltype(&Map::Height), int (Map::*)() const>);
   Map map;
   const auto one = map.Insert(Pms("k2"), Pms("v2"));
   Require(one.has_value(), label + " inserts k2");
@@ -530,6 +531,56 @@ void TestImtSetForEachUntilStopsOnFalse() {
   RequireEqual(seen.back(), 3, "ImtSet ForEachUntil includes the stopping key");
 }
 
+struct MapSetCountingPolicy {
+  class Counter : public immutable_container::NonAtomicRefCount::Counter {
+   public:
+    void Retain() const {
+      ++ops;
+      immutable_container::NonAtomicRefCount::Counter::Retain();
+    }
+    bool Release() const {
+      ++ops;
+      return immutable_container::NonAtomicRefCount::Counter::Release();
+    }
+    inline static std::size_t ops = 0;
+  };
+};
+
+void TestImtMapAndSetMoveOptionalWithoutExtraRefCounts() {
+  using CountingPolicy = MapSetCountingPolicy;
+  using Map = immutable_container::ImtMap<int, std::string, std::less<int>, CountingPolicy>;
+  using Set = immutable_container::ImtSet<int, std::less<int>, CountingPolicy>;
+
+  Map empty_map;
+  auto before = CountingPolicy::Counter::ops;
+  auto m1 = empty_map.Insert(1, "a");
+  Require(m1.has_value(), "counted ImtMap Insert succeeds");
+  RequireEqual(CountingPolicy::Counter::ops, before,
+               "ImtMap::Insert moves optional tree without extra refcount ops");
+  before = CountingPolicy::Counter::ops;
+  auto m2 = m1->Update(1, "b");
+  Require(m2.has_value(), "counted ImtMap Update succeeds");
+  RequireEqual(CountingPolicy::Counter::ops, before,
+               "ImtMap::Update moves optional tree without extra refcount ops");
+  before = CountingPolicy::Counter::ops;
+  auto m3 = m2->Erase(1);
+  Require(m3.has_value() && m3->Empty(), "counted ImtMap Erase succeeds");
+  RequireEqual(CountingPolicy::Counter::ops, before,
+               "ImtMap::Erase moves optional tree without extra refcount ops");
+
+  Set empty_set;
+  before = CountingPolicy::Counter::ops;
+  auto s1 = empty_set.Insert(1);
+  Require(s1.has_value(), "counted ImtSet Insert succeeds");
+  RequireEqual(CountingPolicy::Counter::ops, before,
+               "ImtSet::Insert moves optional tree without extra refcount ops");
+  before = CountingPolicy::Counter::ops;
+  auto s2 = s1->Erase(1);
+  Require(s2.has_value() && s2->Empty(), "counted ImtSet Erase succeeds");
+  RequireEqual(CountingPolicy::Counter::ops, before,
+               "ImtSet::Erase moves optional tree without extra refcount ops");
+}
+
 }  // namespace
 
 int main() {
@@ -548,6 +599,7 @@ int main() {
     TestImtMapForEachUntilPropagatesEarlyExit();
     TestImtSetForEachPassesOnlyKey();
     TestImtSetForEachUntilStopsOnFalse();
+    TestImtMapAndSetMoveOptionalWithoutExtraRefCounts();
     std::cout << "imt_map_set_test passed\n";
     return 0;
   } catch (const std::exception& e) {

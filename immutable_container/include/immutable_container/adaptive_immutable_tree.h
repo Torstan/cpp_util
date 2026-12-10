@@ -22,40 +22,176 @@ struct CompactPolicy {
   static constexpr std::size_t kMaxBytes = MaxBytes;
 };
 
+namespace detail {
+
+template <typename Block, typename Tree, typename Comp>
+class AdaptiveStorage {
+ protected:
+  using BlockPtr = SharedPtr<const Block>;
+  enum class Kind : std::uint8_t { kEmpty, kCompact, kTree };
+  static constexpr bool kNothrowMoveAssign =
+      std::is_nothrow_move_assignable_v<Comp> && std::is_nothrow_move_constructible_v<Comp>;
+
+  AdaptiveStorage() = default;
+  AdaptiveStorage(BlockPtr block, Comp comp)
+      : kind_and_comp_(Kind::kEmpty, std::move(comp)) {
+    if (block) {
+      ::new (&storage_.block) BlockPtr(std::move(block));
+      std::get<0>(kind_and_comp_) = Kind::kCompact;
+    }
+  }
+  AdaptiveStorage(Tree&& tree, const Comp& comp) : kind_and_comp_(Kind::kTree, comp) {
+    ::new (&storage_.tree) Tree(std::move(tree));
+  }
+  AdaptiveStorage(const AdaptiveStorage& other)
+      : kind_and_comp_(Kind::kEmpty, other.Compare()) {
+    InitStorage(other);
+  }
+  AdaptiveStorage(AdaptiveStorage&& other)
+      noexcept(std::is_nothrow_move_constructible_v<Comp>)
+      : kind_and_comp_(Kind::kEmpty, std::move(std::get<1>(other.kind_and_comp_))) {
+    InitStorage(std::move(other));
+    other.Clear();
+  }
+  ~AdaptiveStorage() { Clear(); }
+
+  void AssignCopy(const AdaptiveStorage& other) {
+    if (this == &other) return;
+    AdaptiveStorage copy(other);
+    Clear();
+    std::get<1>(kind_and_comp_) = copy.Compare();
+    InitStorage(std::move(copy));
+  }
+  void AssignMove(AdaptiveStorage&& other) noexcept(kNothrowMoveAssign) {
+    if (this == &other) return;
+    Clear();
+    std::get<1>(kind_and_comp_) = std::move(std::get<1>(other.kind_and_comp_));
+    InitStorage(std::move(other));
+    other.Clear();
+  }
+
+  // Empty has no active union member. Publish the tag after constructing
+  // the member, so a throwing comparator leaves assignment safely empty.
+  template <typename Other>
+  void InitStorage(Other&& other) {
+    const Kind kind = std::get<0>(other.kind_and_comp_);
+    if (kind == Kind::kCompact) {
+      ::new (&storage_.block) BlockPtr(std::forward<Other>(other).storage_.block);
+    } else if (kind == Kind::kTree) {
+      ::new (&storage_.tree) Tree(std::forward<Other>(other).storage_.tree);
+    }
+    std::get<0>(kind_and_comp_) = kind;
+  }
+  void Clear() noexcept {
+    auto& kind = std::get<0>(kind_and_comp_);
+    if (kind == Kind::kCompact) storage_.block.~BlockPtr();
+    else if (kind == Kind::kTree) storage_.tree.~Tree();
+    kind = Kind::kEmpty;
+  }
+  const Tree* Avl() const {
+    return std::get<0>(kind_and_comp_) == Kind::kTree ? &storage_.tree : nullptr;
+  }
+  const Block* Compact() const {
+    return std::get<0>(kind_and_comp_) == Kind::kCompact ? storage_.block.get() : nullptr;
+  }
+  const Comp& Compare() const { return std::get<1>(kind_and_comp_); }
+
+ private:
+  union Storage {
+    Storage() noexcept {}
+    ~Storage() {}
+    BlockPtr block;
+    Tree tree;
+  } storage_;
+  CompressedPair<Kind, Comp> kind_and_comp_{};
+};
+
+template <typename Storage, bool CanCopyAssign>
+struct AdaptiveCopyAssign : Storage {
+  using Storage::Storage;
+  AdaptiveCopyAssign() = default;
+  AdaptiveCopyAssign(const AdaptiveCopyAssign&) = default;
+  AdaptiveCopyAssign(AdaptiveCopyAssign&&) = default;
+  AdaptiveCopyAssign& operator=(const AdaptiveCopyAssign& other) {
+    this->AssignCopy(other);
+    return *this;
+  }
+  AdaptiveCopyAssign& operator=(AdaptiveCopyAssign&&) = default;
+};
+
+template <typename Storage>
+struct AdaptiveCopyAssign<Storage, false> : Storage {
+  using Storage::Storage;
+  AdaptiveCopyAssign() = default;
+  AdaptiveCopyAssign(const AdaptiveCopyAssign&) = default;
+  AdaptiveCopyAssign(AdaptiveCopyAssign&&) = default;
+  AdaptiveCopyAssign& operator=(const AdaptiveCopyAssign&) = delete;
+  AdaptiveCopyAssign& operator=(AdaptiveCopyAssign&&) = default;
+};
+
+template <typename Base, bool CanMoveAssign>
+struct AdaptiveMoveAssign : Base {
+  using Base::Base;
+  AdaptiveMoveAssign() = default;
+  AdaptiveMoveAssign(const AdaptiveMoveAssign&) = default;
+  AdaptiveMoveAssign(AdaptiveMoveAssign&&) = default;
+  AdaptiveMoveAssign& operator=(const AdaptiveMoveAssign&) = default;
+  AdaptiveMoveAssign& operator=(AdaptiveMoveAssign&& other) noexcept(Base::kNothrowMoveAssign) {
+    this->AssignMove(std::move(other));
+    return *this;
+  }
+};
+
+template <typename Base>
+struct AdaptiveMoveAssign<Base, false> : Base {
+  using Base::Base;
+  AdaptiveMoveAssign() = default;
+  AdaptiveMoveAssign(const AdaptiveMoveAssign&) = default;
+  AdaptiveMoveAssign(AdaptiveMoveAssign&&) = default;
+  AdaptiveMoveAssign& operator=(const AdaptiveMoveAssign&) = default;
+  AdaptiveMoveAssign& operator=(AdaptiveMoveAssign&&) = delete;
+};
+
+}  // namespace detail
+
 template <typename Key, typename Value, typename Comp = PackedStringLess,
           typename RefCountPolicy = NonAtomicRefCount, typename Policy = CompactPolicy<>>
-class AdaptiveImmutableTree {
+class AdaptiveImmutableTree
+    : private detail::AdaptiveMoveAssign<
+          detail::AdaptiveCopyAssign<
+              detail::AdaptiveStorage<
+                  CompactBlock<
+                      Key, Value, RefCountPolicy,
+                      std::conditional_t<(Policy::kMaxBytes <= UINT16_MAX), std::uint16_t,
+                                         std::uint32_t>>,
+                  ImmutableTree<Key, Value, Comp, RefCountPolicy>, Comp>,
+              std::is_copy_assignable_v<Comp>>,
+          std::is_move_assignable_v<Comp>> {
   using Tree = ImmutableTree<Key, Value, Comp, RefCountPolicy>;
   using Offset = std::conditional_t<(Policy::kMaxBytes <= UINT16_MAX), std::uint16_t,
                                     std::uint32_t>;
   using Block = CompactBlock<Key, Value, RefCountPolicy, Offset>;
   using BlockPtr = SharedPtr<const Block>;
+  using ViewVal = typename Block::ViewValue;
   using EntryView = typename Block::EntryView;
-  enum class Kind : std::uint8_t { kEmpty, kCompact, kTree };
+  using StorageBase = detail::AdaptiveStorage<Block, Tree, Comp>;
+  using Base = detail::AdaptiveMoveAssign<
+      detail::AdaptiveCopyAssign<StorageBase, std::is_copy_assignable_v<Comp>>,
+      std::is_move_assignable_v<Comp>>;
+  using Base::Avl;
+  using Base::Compare;
+  using Base::Compact;
   enum class Op { kInsert, kUpdate, kSet, kErase };
 
  public:
   using Entry = std::pair<Key, Value>;
 
   AdaptiveImmutableTree() = default;
-  AdaptiveImmutableTree(const AdaptiveImmutableTree& other)
-      : kind_and_comp_(Kind::kEmpty, other.Compare()) {
-    InitStorage(other);
-  }
-  AdaptiveImmutableTree(AdaptiveImmutableTree&& other)
-      noexcept(std::is_nothrow_move_constructible_v<Comp>)
-      : kind_and_comp_(Kind::kEmpty, std::move(std::get<1>(other.kind_and_comp_))) {
-    InitStorage(std::move(other));
-    other.Clear();
-  }
-  AdaptiveImmutableTree& operator=(AdaptiveImmutableTree other)
-      noexcept(std::is_nothrow_move_assignable_v<Comp> && std::is_nothrow_move_constructible_v<Comp>) {
-    Clear();
-    std::get<1>(kind_and_comp_) = std::move(std::get<1>(other.kind_and_comp_));
-    InitStorage(std::move(other));
-    return *this;
-  }
-  ~AdaptiveImmutableTree() { Clear(); }
+  AdaptiveImmutableTree(const AdaptiveImmutableTree&) = default;
+  AdaptiveImmutableTree(AdaptiveImmutableTree&&) = default;
+  AdaptiveImmutableTree& operator=(const AdaptiveImmutableTree&) = default;
+  AdaptiveImmutableTree& operator=(AdaptiveImmutableTree&&) = default;
+  ~AdaptiveImmutableTree() = default;
 
   static AdaptiveImmutableTree FromSortedUniqueEntries(std::vector<Entry> entries,
                                                        Comp comp = Comp{}) {
@@ -156,24 +292,35 @@ class AdaptiveImmutableTree {
   std::optional<AdaptiveImmutableTree> Insert(const Key& key, const Value& value) const {
     return Change<Op::kInsert>(key, &value);
   }
+  std::optional<AdaptiveImmutableTree> InsertView(std::string_view key, const ViewVal& value) const {
+    return Change<Op::kInsert>(key, &value);
+  }
   std::optional<AdaptiveImmutableTree> Update(const Key& key, const Value& value) const {
     return Change<Op::kUpdate>(key, &value);
   }
   AdaptiveImmutableTree Set(const Key& key, const Value& value) const {
     return *Change<Op::kSet>(key, &value);
   }
+  AdaptiveImmutableTree SetView(std::string_view key, const ViewVal& value) const {
+    return *Change<Op::kSet>(key, &value);
+  }
   std::optional<AdaptiveImmutableTree> Erase(const Key& key) const {
-    return Change<Op::kErase>(key, nullptr);
+    return Change<Op::kErase>(key, static_cast<const Value*>(nullptr));
+  }
+  std::optional<AdaptiveImmutableTree> EraseView(std::string_view key) const {
+    return Change<Op::kErase>(key, static_cast<const ViewVal*>(nullptr));
   }
 
   template <typename ForwardIt>
   AdaptiveImmutableTree EraseBatch(ForwardIt first, ForwardIt last) const {
     if (first == last) return *this;
-    if (std::next(first) == last) return Erase(*first).value_or(*this);
+    if (std::next(first) == last) return EraseView(KeyView(*first)).value_or(*this);
     if (auto* tree = Avl()) {
       auto root = tree->Root();
       for (; first != last && root; ++first) {
-        if (auto erased = tree->EraseNode(root, *first)) root = std::move(*erased);
+        if (auto erased = tree->EraseNode(root, Tree::ComparableKey(KeyView(*first)))) {
+          root = std::move(*erased);
+        }
       }
       if (root) return AdaptiveImmutableTree(Tree(std::move(root), Compare()));
       return AdaptiveImmutableTree(BlockPtr{}, Compare());
@@ -274,50 +421,21 @@ class AdaptiveImmutableTree {
 #endif
 
  private:
-  AdaptiveImmutableTree(BlockPtr block, Comp comp)
-      : kind_and_comp_(Kind::kEmpty, std::move(comp)) {
-    if (block) {
-      ::new (&storage_.block) BlockPtr(std::move(block));
-      std::get<0>(kind_and_comp_) = Kind::kCompact;
-    }
-  }
-  explicit AdaptiveImmutableTree(Tree tree) : kind_and_comp_(Kind::kTree, tree.Compare()) {
-    ::new (&storage_.tree) Tree(std::move(tree));
-  }
-
-  // Empty has no active union member. Publish the tag after constructing
-  // the member, so a throwing comparator leaves assignment safely empty.
-  template <typename Other>
-  void InitStorage(Other&& other) {
-    const Kind kind = std::get<0>(other.kind_and_comp_);
-    if (kind == Kind::kCompact) {
-      ::new (&storage_.block) BlockPtr(std::forward<Other>(other).storage_.block);
-    } else if (kind == Kind::kTree) {
-      ::new (&storage_.tree) Tree(std::forward<Other>(other).storage_.tree);
-    }
-    std::get<0>(kind_and_comp_) = kind;
-  }
-  void Clear() noexcept {
-    auto& kind = std::get<0>(kind_and_comp_);
-    if (kind == Kind::kCompact) storage_.block.~BlockPtr();
-    else if (kind == Kind::kTree) storage_.tree.~Tree();
-    kind = Kind::kEmpty;
-  }
-  const Tree* Avl() const {
-    return std::get<0>(kind_and_comp_) == Kind::kTree ? &storage_.tree : nullptr;
-  }
-  const Block* Compact() const {
-    return std::get<0>(kind_and_comp_) == Kind::kCompact ? storage_.block.get() : nullptr;
-  }
-  const Comp& Compare() const { return std::get<1>(kind_and_comp_); }
+  AdaptiveImmutableTree(BlockPtr block, Comp comp) : Base(std::move(block), std::move(comp)) {}
+  explicit AdaptiveImmutableTree(Tree tree)
+      : Base(std::move(tree), tree.Compare()) {}
 
   static std::string_view KeyView(const Key& key) { return key.View(); }
   template <typename Lookup>
-  static std::string_view KeyView(const Lookup& key) { return std::string_view(key); }
+  static std::string_view KeyView(const Lookup& key) { return detail::StringLookupView(key); }
 
-  static typename Block::ViewValue ValueView(const Value& value) {
+  static ViewVal ValueView(const Value& value) {
     if constexpr (std::is_same_v<Value, PackedString>) return value.View();
     else return value;
+  }
+  template <typename V = Value, std::enable_if_t<std::is_same_v<V, PackedString>, int> = 0>
+  static ViewVal ValueView(std::string_view value) {
+    return value;
   }
   static EntryView View(const Entry& e) { return {e.first.View(), ValueView(e.second)}; }
   static EntryView View(const Key& member) { return {member.View(), UnitValue{}}; }
@@ -365,25 +483,29 @@ class AdaptiveImmutableTree {
     return AdaptiveImmutableTree(Tree::FromSortedUniqueEntries(std::move(entries), Compare()));
   }
 
-  template <Op op>
-  std::optional<AdaptiveImmutableTree> Change(const Key& key, const Value* value) const {
+  template <Op op, typename LookupKey, typename LookupValue>
+  std::optional<AdaptiveImmutableTree> Change(const LookupKey& key,
+                                              const LookupValue* value) const {
     if (auto* tree = Avl()) {
+      const auto& lookup = Tree::ComparableKey(key);
       if constexpr (op == Op::kSet) {
-        return AdaptiveImmutableTree(tree->Set(key, *value));
+        return AdaptiveImmutableTree(
+            Tree(tree->SetNode(tree->Root(), lookup, *value), tree->Compare()));
       } else {
-        auto next = [&] {
-          if constexpr (op == Op::kInsert) return tree->Insert(key, *value);
-          else if constexpr (op == Op::kUpdate) return tree->Update(key, *value);
-          else return tree->Erase(key);
+        auto next_root = [&] {
+          if constexpr (op == Op::kInsert) return tree->InsertNode(tree->Root(), lookup, *value);
+          else if constexpr (op == Op::kUpdate) return tree->UpdateNode(tree->Root(), lookup, *value);
+          else return tree->EraseNode(tree->Root(), lookup);
         }();
-        if (!next) return std::nullopt;
-        if (next->Empty()) return AdaptiveImmutableTree(BlockPtr{}, Compare());
-        return AdaptiveImmutableTree(std::move(*next));
+        if (!next_root) return std::nullopt;
+        if (!*next_root) return AdaptiveImmutableTree(BlockPtr{}, Compare());
+        return AdaptiveImmutableTree(Tree(std::move(*next_root), tree->Compare()));
       }
     }
 
     const Block* block = Compact();
-    const auto position = block ? block->LocateAs(key, Compare())
+    const std::string_view key_view = KeyView(key);
+    const auto position = block ? block->LocateAs(Tree::ComparableKey(key), Compare())
                                 : std::pair<std::size_t, bool>{0, false};
     const std::size_t at = position.first;
     const bool found = position.second;
@@ -398,7 +520,7 @@ class AdaptiveImmutableTree {
     EntryView replacement;
     if (value) {
       // Equivalent keys retain their original bytes, as in ImmutableTree::Set.
-      replacement = {found ? block->KeyAt(at) : key.View(), ValueView(*value)};
+      replacement = {found ? block->KeyAt(at) : key_view, ValueView(*value)};
       arena = AddBytes(arena, Payload(replacement));
     }
     const auto bytes = CompactBytes(count, arena);
@@ -421,11 +543,11 @@ class AdaptiveImmutableTree {
       for (std::size_t i = 0; i < count; ++i) {
         const auto& input = input_at(i);
         if constexpr (op == Op::kInsert) {
-          if (auto inserted = tree->InsertNode(root, input, UnitValue{})) {
+          if (auto inserted = tree->InsertNode(root, Tree::ComparableKey(input), UnitValue{})) {
             root = std::move(*inserted);
           }
         } else {
-          root = tree->SetNode(root, input.first, input.second);
+          root = tree->SetNode(root, Tree::ComparableKey(input.first), input.second);
         }
       }
       return AdaptiveImmutableTree(Tree(std::move(root), tree->Compare()));
@@ -475,14 +597,6 @@ class AdaptiveImmutableTree {
     }
     return Build(count, CompactBytes(count, arena), merge);
   }
-
-  union Storage {
-    Storage() noexcept {}
-    ~Storage() {}
-    BlockPtr block;
-    Tree tree;
-  } storage_;
-  detail::CompressedPair<Kind, Comp> kind_and_comp_{};
 };
 
 }  // namespace immutable_container

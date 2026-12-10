@@ -153,18 +153,32 @@ class alignas(double) alignas(typename RefCountPolicy::Counter)
     if constexpr (std::is_same_v<Comp, PackedStringLess>) {
       return PackedStringLess::LessViews(left, right);
     } else {
-      const PackedString left_key = Borrow(left);
-      const PackedString right_key = Borrow(right);
-      // A lookup view can be longer than a stored key. Preserve it for a
-      // comparator that accepts views. Key-only comparisons require representable keys.
-      if constexpr (std::is_invocable_r_v<bool, const Comp&, std::string_view, const PackedString&> &&
-                    std::is_invocable_r_v<bool, const Comp&, const PackedString&, std::string_view>) {
-        if (left.size() > PackedString::kMaxLongSize) return comp(left, right_key);
-        if (right.size() > PackedString::kMaxLongSize) return comp(left_key, right);
-      } else if (left.size() > PackedString::kMaxLongSize || right.size() > PackedString::kMaxLongSize) {
+      constexpr bool accepts_mixed_views =
+          std::is_invocable_r_v<bool, const Comp&, std::string_view, const PackedString&> &&
+          std::is_invocable_r_v<bool, const Comp&, const PackedString&, std::string_view>;
+      const bool left_over = left.size() > PackedString::kMaxLongSize;
+      const bool right_over = right.size() > PackedString::kMaxLongSize;
+      if (left_over && right_over) {
+        if constexpr (accepts_mixed_views &&
+                      std::is_invocable_r_v<bool, const Comp&, std::string_view,
+                                            std::string_view>) {
+          return comp(left, right);
+        }
         throw std::length_error("PackedString length exceeds uint32_t max");
       }
-      return comp(left_key, right_key);
+      if (left_over) {
+        if constexpr (accepts_mixed_views) {
+          return comp(left, Borrow(right));
+        }
+        throw std::length_error("PackedString length exceeds uint32_t max");
+      }
+      if (right_over) {
+        if constexpr (accepts_mixed_views) {
+          return comp(Borrow(left), right);
+        }
+        throw std::length_error("PackedString length exceeds uint32_t max");
+      }
+      return comp(Borrow(left), Borrow(right));
     }
   }
 
