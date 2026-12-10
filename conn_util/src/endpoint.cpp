@@ -49,6 +49,9 @@ bool Endpoint::toSockAddr(sockaddr_in* out) const {
     return true;
   }
 
+  if (host_.find('\0') != std::string::npos) {
+    return false;
+  }
   return inet_pton(AF_INET, host_.c_str(), &out->sin_addr) == 1;
 }
 

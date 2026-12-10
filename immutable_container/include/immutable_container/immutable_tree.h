@@ -319,16 +319,14 @@ class ImmutableTree {
 
   static NodePtr RotateLeft(const NodePtr& node) {
     NodePtr pivot = node->right;
-    NodePtr moved_subtree = pivot->left;
-    NodePtr new_left = MakeNode(node->key, node->value, node->left, moved_subtree);
-    return MakeNode(pivot->key, pivot->value, new_left, pivot->right);
+    NodePtr new_left = MakeNode(node->key, node->value, node->left, pivot->left);
+    return MakeNode(pivot->key, pivot->value, std::move(new_left), pivot->right);
   }
 
   static NodePtr RotateRight(const NodePtr& node) {
     NodePtr pivot = node->left;
-    NodePtr moved_subtree = pivot->right;
-    NodePtr new_right = MakeNode(node->key, node->value, moved_subtree, node->right);
-    return MakeNode(pivot->key, pivot->value, pivot->left, new_right);
+    NodePtr new_right = MakeNode(node->key, node->value, pivot->right, node->right);
+    return MakeNode(pivot->key, pivot->value, pivot->left, std::move(new_right));
   }
 
   NodePtr Balance(NodePtr node) const {
@@ -364,37 +362,31 @@ class ImmutableTree {
       if constexpr (Mode == WriteMode::kUpdate) return std::nullopt;
       else return MakeNode(key, std::forward<NodeValue>(value), nullptr, nullptr);
     }
-    if (Compare()(key, node->key)) {
+    auto descend = [&](bool go_left) {
+      const NodePtr& branch = go_left ? node->left : node->right;
+      auto make = [&](NodePtr child) {
+        auto rebuilt = MakeNode(node->key, node->value,
+                                go_left ? std::move(child) : node->left,
+                                go_left ? node->right : std::move(child));
+        return Mode == WriteMode::kUpdate ? std::move(rebuilt) : Balance(std::move(rebuilt));
+      };
       if constexpr (Mode == WriteMode::kSet) {
-        return Balance(MakeNode(node->key, node->value,
-                                WriteNode<Mode>(node->left, key, std::forward<NodeValue>(value)),
-                                node->right));
+        return make(WriteNode<Mode>(branch, key, std::forward<NodeValue>(value)));
       } else {
-        auto next = WriteNode<Mode>(node->left, key, std::forward<NodeValue>(value));
-        if (!next) return std::nullopt;
-        auto rebuilt = MakeNode(node->key, node->value, std::move(*next), node->right);
-        return Mode == WriteMode::kInsert ? Balance(std::move(rebuilt)) : std::move(rebuilt);
+        auto next = WriteNode<Mode>(branch, key, std::forward<NodeValue>(value));
+        return next ? std::optional<NodePtr>(make(std::move(*next))) : std::nullopt;
       }
-    }
-    if (Compare()(node->key, key)) {
-      if constexpr (Mode == WriteMode::kSet) {
-        return Balance(MakeNode(node->key, node->value, node->left,
-                                WriteNode<Mode>(node->right, key, std::forward<NodeValue>(value))));
-      } else {
-        auto next = WriteNode<Mode>(node->right, key, std::forward<NodeValue>(value));
-        if (!next) return std::nullopt;
-        auto rebuilt = MakeNode(node->key, node->value, node->left, std::move(*next));
-        return Mode == WriteMode::kInsert ? Balance(std::move(rebuilt)) : std::move(rebuilt);
-      }
-    }
+    };
+    if (Compare()(key, node->key)) return descend(true);
+    if (Compare()(node->key, key)) return descend(false);
     if constexpr (Mode == WriteMode::kInsert) return std::nullopt;
     else return MakeNode(node->key, std::forward<NodeValue>(value), node->left, node->right);
   }
 
-  static NodePtr FindMin(const NodePtr& node) {
-    NodePtr current = node;
+  static const Node* FindMin(const NodePtr& node) noexcept {
+    const Node* current = node.get();
     while (current && current->left) {
-      current = current->left;
+      current = current->left.get();
     }
     return current;
   }
@@ -435,7 +427,7 @@ class ImmutableTree {
       return node->left;
     }
 
-    NodePtr successor = FindMin(node->right);
+    const Node* successor = FindMin(node->right);
     NodePtr new_right = EraseMin(node->right);
     return Balance(MakeNode(successor->key, successor->value, node->left, std::move(new_right)));
   }

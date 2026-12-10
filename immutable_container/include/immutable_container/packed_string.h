@@ -1,6 +1,7 @@
 #ifndef IMMUTABLE_CONTAINER_PACKED_STRING_H_
 #define IMMUTABLE_CONTAINER_PACKED_STRING_H_
 
+#include <cassert>
 #include <cstdint>
 #include <cstddef>
 #include <cstring>
@@ -17,6 +18,11 @@ class ZipList;
 
 template <typename Key, typename Value, typename RefCountPolicy, typename Offset>
 class CompactBlock;
+
+namespace detail {
+template <typename Value, typename Offset, std::size_t HeaderBytes, std::size_t MaxBytes>
+struct CompactLayout;
+}  // namespace detail
 
 class PackedString {
  public:
@@ -94,6 +100,8 @@ class PackedString {
   friend class ZipList;
   template <typename Key, typename Value, typename RefCountPolicy, typename Offset>
   friend class CompactBlock;
+  template <typename Value, typename Offset, std::size_t HeaderBytes, std::size_t MaxBytes>
+  friend struct detail::CompactLayout;
 
   enum class Mode : std::uint8_t { kShort = 0, kOwnedLong = 1, kBorrowed = 2 };
 
@@ -121,6 +129,7 @@ class PackedString {
                 "PackedString tag byte must occupy offset 15");
 
   static PackedString Borrowed(const char* data, std::size_t size) noexcept {
+    assert(size <= kMaxLongSize && (size == 0 || data != nullptr));
     PackedString result;
     if (size != 0 && size <= kMaxLongSize) {
       result.storage_.long_value = {data, static_cast<std::uint32_t>(size), {},

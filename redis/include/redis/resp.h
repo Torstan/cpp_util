@@ -264,13 +264,13 @@ inline RespResult ParseValueAt(std::string_view input, std::size_t pos,
 
 inline void PackSimpleString(std::string_view value, std::string* out) {
   out->push_back('+');
-  out->append(value.data(), value.size());
+  out->append(value);
   out->append("\r\n", 2);
 }
 
 inline void PackError(std::string_view value, std::string* out) {
   out->push_back('-');
-  out->append(value.data(), value.size());
+  out->append(value);
   out->append("\r\n", 2);
 }
 
@@ -284,7 +284,7 @@ inline void PackBulkString(std::string_view value, std::string* out) {
   out->push_back('$');
   detail::AppendUnsignedInteger(value.size(), out);
   out->append("\r\n", 2);
-  out->append(value.data(), value.size());
+  out->append(value);
   out->append("\r\n", 2);
 }
 
@@ -319,7 +319,7 @@ inline RespResult UnpackOne(std::string_view input, RespValue* scratch,
     return {RespStatus::kNoMemory, 0, nullptr, "scratch is empty"};
   }
 
-  std::array<detail::Frame, detail::kMaxParserDepth> frames{};
+  std::array<detail::Frame, detail::kMaxParserDepth> frames;
   std::size_t frame_count = 0;
   std::size_t next_free = 1;
   std::size_t pos = 0;

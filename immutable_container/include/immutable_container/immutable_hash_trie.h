@@ -113,10 +113,6 @@ class AdaptiveImmutableHash {
   static_assert(kHashVal || kScoreVal || kUnitVal,
                 "AdaptiveImmutableHash supports PackedString, double, or UnitValue");
 
-  static constexpr std::size_t kStringsPerEntry = kHashVal ? 2 : 1;
-  static constexpr std::size_t kScoreBytes = kScoreVal ? sizeof(double) : 0;
-  static constexpr std::size_t kLeafBytesPerEntry =
-      kStringsPerEntry * sizeof(std::uint32_t) + kScoreBytes;
   static constexpr std::size_t kBranchBits = Policy::kBranchBits;
   static constexpr std::size_t kFanout = std::size_t{1} << kBranchBits;
   static constexpr std::uint32_t kBranchMask = static_cast<std::uint32_t>(kFanout - 1);
@@ -142,6 +138,9 @@ class AdaptiveImmutableHash {
       TrieNode final : public RefCountPolicy::Counter {
     static constexpr std::uint32_t kBranchFlag = 0x80000000U;
     static constexpr std::uint32_t kMetaMask = 0x7FFFFFFFU;
+    static constexpr std::size_t kHeaderBytes =
+        sizeof(typename RefCountPolicy::Counter) + 2 * sizeof(std::uint32_t);
+    using LeafLayout = detail::CompactLayout<Value, std::uint32_t, kHeaderBytes, kMetaMask>;
 
    public:
     using NodePtr = SharedPtr<const TrieNode>;
@@ -153,9 +152,7 @@ class AdaptiveImmutableHash {
       if (IsBranch()) {
         const std::size_t n = ChildCount();
         NodePtr* children = MutableChildren();
-        for (std::size_t i = n; i > 0; --i) {
-          children[i - 1].~NodePtr();
-        }
+        for (std::size_t i = n; i > 0; --i) children[i - 1].~NodePtr();
       }
     }
 
@@ -169,10 +166,12 @@ class AdaptiveImmutableHash {
     std::uint32_t Bitmap() const noexcept { return meta_ & kMetaMask; }
     std::size_t ChildCount() const noexcept { return detail::PopCount32(Bitmap()); }
     std::size_t LeafBytes() const noexcept { return meta_ & kMetaMask; }
-    std::size_t LeafArenaSize() const noexcept { return LeafBytes() - LeafArenaStart(); }
+    std::size_t LeafArenaSize() const noexcept {
+      return LeafLayout::ArenaSize(Size(), LeafBytes());
+    }
 
     const NodePtr* Children() const noexcept {
-      return Region<NodePtr>(sizeof(TrieNode));
+      return LeafLayout::template Region<NodePtr>(this, sizeof(TrieNode));
     }
 
     const TrieNode* FindChild(std::uint32_t slot) const noexcept {
@@ -182,51 +181,27 @@ class AdaptiveImmutableHash {
       return Children()[detail::PopCount32(map & (bit - 1))].get();
     }
 
-    std::string_view KeyAt(std::size_t i) const noexcept {
-      return StringAt(i * kStringsPerEntry);
-    }
-
     template <typename V = Value,
               std::enable_if_t<std::is_same_v<V, Value> && std::is_same_v<V, double>, int> = 0>
     const double* ScoreAt(std::size_t i) const noexcept {
-      return Region<double>(sizeof(TrieNode)) + i;
+      return LeafLayout::ScoreAt(this, i);
     }
 
-    EntryView EntryAt(std::size_t i) const noexcept {
-      if constexpr (kHashVal) {
-        return {KeyAt(i), StringAt(i * kStringsPerEntry + 1)};
-      } else if constexpr (kScoreVal) {
-        return {KeyAt(i), *ScoreAt(i)};
-      } else {
-        return {KeyAt(i), UnitValue{}};
-      }
+    EntryView EntryAt(std::size_t i) const noexcept { return LeafLayout::EntryAt(this, Size(), i); }
+
+    template <typename F>
+    decltype(auto) Visit(std::size_t i, F&& fn) const {
+      return LeafLayout::Visit(this, Size(), i, std::forward<F>(fn));
     }
 
     std::pair<std::size_t, bool> Locate(std::string_view key) const noexcept {
-      std::size_t first = 0;
-      std::size_t last = Size();
-      if (last <= 8) {
-        while (first < last && KeyAt(first) < key) ++first;
-      } else {
-        while (first < last) {
-          const std::size_t mid = first + (last - first) / 2;
-          if (KeyAt(mid) < key) first = mid + 1;
-          else last = mid;
-        }
-      }
-      if (first == Size()) return {first, false};
-      return {first, !(key < KeyAt(first))};
+      return LeafLayout::LocateView(this, Size(), key);
     }
 
     static std::optional<std::size_t> LeafAllocationBytes(std::size_t count,
                                                           std::size_t arena_size) noexcept {
-      constexpr std::size_t limit = kMetaMask;
-      constexpr std::size_t base = sizeof(TrieNode) + sizeof(std::uint32_t);
-      if (arena_size > limit - base ||
-          count > (limit - base - arena_size) / kLeafBytesPerEntry) {
-        return std::nullopt;
-      }
-      return base + count * kLeafBytesPerEntry + arena_size;
+      static_assert(sizeof(TrieNode) == kHeaderBytes);
+      return LeafLayout::AllocationBytes(count, arena_size);
     }
 
     static NodePtr MakeBranchMoved(std::uint32_t bitmap, std::size_t total_size,
@@ -259,55 +234,32 @@ class AdaptiveImmutableHash {
       const NodePtr* old_children = Children();
 
       const bool existed = (old_map & bit) != 0;
-      const std::size_t old_child_size = existed ? old_children[idx]->Size() : 0;
-      const std::size_t new_child_size = replacement ? replacement->Size() : 0;
-      const std::size_t next_total = Size() - old_child_size + new_child_size;
+      const bool has_rep = replacement != nullptr;
+      const std::size_t next_total =
+          Size() - (existed ? old_children[idx]->Size() : 0) +
+          (has_rep ? replacement->Size() : 0);
       if (next_total > std::numeric_limits<std::uint32_t>::max()) {
         throw std::length_error("HashTrie size exceeds uint32_t max");
       }
 
-      if (existed && replacement) {
-        if (old_n == 1 && CanCollapseLeaf(replacement.get())) return replacement;
-        const std::size_t bytes = sizeof(TrieNode) + old_n * sizeof(NodePtr);
-        auto* node = new (Extent{bytes}) TrieNode(
-            static_cast<std::uint32_t>(next_total), old_map | kBranchFlag);
-        NodePtr* dst = node->MutableChildren();
-        for (std::size_t i = 0; i < idx; ++i) ::new (dst + i) NodePtr(old_children[i]);
-        ::new (dst + idx) NodePtr(std::move(replacement));
-        for (std::size_t i = idx + 1; i < old_n; ++i) {
-          ::new (dst + i) NodePtr(old_children[i]);
-        }
-        return NodePtr::Adopt(node);
-      }
-      if (!existed && replacement) {
-        const std::uint32_t new_map = old_map | bit;
-        const std::size_t new_n = old_n + 1;
-        const std::size_t bytes = sizeof(TrieNode) + new_n * sizeof(NodePtr);
-        auto* node = new (Extent{bytes}) TrieNode(
-            static_cast<std::uint32_t>(next_total), new_map | kBranchFlag);
-        NodePtr* dst = node->MutableChildren();
-        for (std::size_t i = 0; i < idx; ++i) ::new (dst + i) NodePtr(old_children[i]);
-        ::new (dst + idx) NodePtr(std::move(replacement));
-        for (std::size_t i = idx; i < old_n; ++i) {
-          ::new (dst + i + 1) NodePtr(old_children[i]);
-        }
-        return NodePtr::Adopt(node);
-      }
-      // Removing an existing child.
-      const std::size_t new_n = old_n - 1;
+      const std::size_t new_n = old_n - existed + has_rep;
       if (new_n == 0) return nullptr;
       if (new_n == 1) {
-        const NodePtr& sole = old_children[idx == 0 ? 1 : 0];
+        const NodePtr& sole = has_rep ? replacement : old_children[idx == 0 ? 1 : 0];
         if (CanCollapseLeaf(sole.get())) return sole;
       }
-      const std::uint32_t new_map = old_map & ~bit;
+
+      const std::uint32_t new_map = has_rep ? (old_map | bit) : (old_map & ~bit);
       const std::size_t bytes = sizeof(TrieNode) + new_n * sizeof(NodePtr);
       auto* node = new (Extent{bytes}) TrieNode(
           static_cast<std::uint32_t>(next_total), new_map | kBranchFlag);
       NodePtr* dst = node->MutableChildren();
       for (std::size_t i = 0; i < idx; ++i) ::new (dst + i) NodePtr(old_children[i]);
-      for (std::size_t i = idx + 1; i < old_n; ++i) {
-        ::new (dst + i - 1) NodePtr(old_children[i]);
+      if (has_rep) ::new (dst + idx) NodePtr(std::move(replacement));
+      const std::size_t from = idx + existed;
+      const std::size_t to = idx + has_rep;
+      for (std::size_t i = from; i < old_n; ++i) {
+        ::new (dst + to + (i - from)) NodePtr(old_children[i]);
       }
       return NodePtr::Adopt(node);
     }
@@ -315,52 +267,21 @@ class AdaptiveImmutableHash {
     template <typename Enumerate>
     static NodePtr BuildLeaf(std::size_t count, std::size_t total_bytes,
                              Enumerate&& enumerate) {
-      auto dest = AllocateLeaf(count, total_bytes);
+      auto alloc = AllocateLeaf(count, total_bytes);
       std::size_t index = 0;
-      enumerate([&](const EntryView& entry) { dest.Write(index++, entry); });
-      return std::move(dest.owner);
+      enumerate([&](const EntryView& entry) { alloc.second.Write(index++, entry); });
+      return std::move(alloc.first);
     }
 
     NodePtr SpliceLeaf(std::size_t at, bool found, const EntryView* replacement,
                        std::size_t next_count, std::size_t next_bytes) const {
-      auto dest = AllocateLeaf(next_count, next_bytes);
-      const std::uint32_t* offsets = Region<std::uint32_t>(LeafOffsetsStart());
-      const char* arena = Region<char>(LeafArenaStart());
-      const std::size_t first_slot = at * kStringsPerEntry;
-      const std::size_t prefix_bytes = offsets[first_slot];
-      std::memcpy(dest.arena, arena, prefix_bytes);
-      std::memcpy(dest.offsets, offsets, (first_slot + 1) * sizeof(std::uint32_t));
-      if (replacement) dest.Write(at, *replacement);
-
-      const std::size_t from = at + found;
-      const std::size_t to = at + (replacement != nullptr);
-      const std::uint32_t* old_tail = offsets + from * kStringsPerEntry;
-      std::uint32_t* new_tail = dest.offsets + to * kStringsPerEntry;
-      const std::size_t old_start = old_tail[0];
-      const std::size_t new_start = new_tail[0];
-      const std::size_t tail_bytes = LeafArenaSize() - old_start;
-      std::memcpy(dest.arena + new_start, arena + old_start, tail_bytes);
-      const std::size_t tail_entries = Size() - from;
-      const std::size_t tail_slots = tail_entries * kStringsPerEntry;
-      if (new_start == old_start) {
-        std::memcpy(new_tail + 1, old_tail + 1, tail_slots * sizeof(std::uint32_t));
-      } else {
-        for (std::size_t i = 1; i <= tail_slots; ++i) {
-          new_tail[i] = static_cast<std::uint32_t>(new_start + (old_tail[i] - old_start));
-        }
-      }
-      if constexpr (kScoreVal) {
-        const double* scores = Region<double>(sizeof(TrieNode));
-        std::memcpy(dest.scores, scores, at * sizeof(double));
-        std::memcpy(dest.scores + to, scores + from, tail_entries * sizeof(double));
-      }
-      return std::move(dest.owner);
+      auto [owner, writer] = AllocateLeaf(next_count, next_bytes);
+      LeafLayout::SpliceTail(this, Size(), LeafBytes(), writer, at, found, replacement);
+      return std::move(owner);
     }
 
    private:
-    struct Extent {
-      std::size_t bytes;
-    };
+    struct Extent { std::size_t bytes; };
 
     static void* operator new(std::size_t, Extent extent) {
       return ::operator new(extent.bytes, std::align_val_t{alignof(TrieNode)});
@@ -370,73 +291,16 @@ class AdaptiveImmutableHash {
     TrieNode(std::uint32_t count, std::uint32_t meta) noexcept
         : count_(count), meta_(meta) {}
 
-    struct LeafDest {
-      NodePtr owner;
-      std::uint32_t* offsets;
-      char* arena;
-      double* scores;
-
-      void Write(std::size_t index, const EntryView& entry) noexcept {
-        std::size_t slot = index * kStringsPerEntry;
-        std::size_t pos = offsets[slot];
-        auto append = [&](std::string_view text) noexcept {
-          if (!text.empty()) {
-            std::memcpy(arena + pos, text.data(), text.size());
-            pos += text.size();
-          }
-          offsets[++slot] = static_cast<std::uint32_t>(pos);
-        };
-        append(entry.first);
-        if constexpr (kHashVal) append(entry.second);
-        if constexpr (kScoreVal) scores[index] = entry.second;
-      }
-    };
-
-    static LeafDest AllocateLeaf(std::size_t count, std::size_t total_bytes) {
-      const auto prefix = LeafAllocationBytes(count, 0);
-      if (!prefix || total_bytes < *prefix || total_bytes > kMetaMask) {
-        throw std::length_error("HashTrie leaf layout exceeds limits");
-      }
+    static std::pair<NodePtr, typename LeafLayout::Writer> AllocateLeaf(
+        std::size_t count, std::size_t total_bytes) {
+      const std::size_t prefix = LeafLayout::ValidatePrefix(count, total_bytes);
       auto* node = new (Extent{total_bytes})
           TrieNode(static_cast<std::uint32_t>(count), static_cast<std::uint32_t>(total_bytes));
       auto owner = NodePtr::Adopt(node);
-      double* scores = nullptr;
-      if constexpr (kScoreVal) {
-        scores = node->template StartArray<double>(sizeof(TrieNode), count);
-      }
-      auto* offsets = node->template StartArray<std::uint32_t>(
-          node->LeafOffsetsStart(), count * kStringsPerEntry + 1);
-      char* arena = node->template StartArray<char>(*prefix, total_bytes - *prefix);
-      offsets[0] = 0;
-      return {std::move(owner), offsets, arena, scores};
+      return {std::move(owner), LeafLayout::InitTail(node, count, total_bytes, prefix)};
     }
 
-    std::size_t LeafOffsetsStart() const noexcept {
-      return sizeof(TrieNode) + Size() * kScoreBytes;
-    }
-    std::size_t LeafArenaStart() const noexcept {
-      return sizeof(TrieNode) + sizeof(std::uint32_t) + Size() * kLeafBytesPerEntry;
-    }
-
-    template <typename T>
-    const T* Region(std::size_t offset) const noexcept {
-      return reinterpret_cast<const T*>(reinterpret_cast<std::uintptr_t>(this) + offset);
-    }
-
-    template <typename T>
-    T* StartArray(std::size_t offset, std::size_t count) noexcept {
-      return ::new (const_cast<T*>(Region<T>(offset))) T[count];
-    }
-
-    NodePtr* MutableChildren() noexcept {
-      return const_cast<NodePtr*>(Children());
-    }
-
-    std::string_view StringAt(std::size_t slot) const noexcept {
-      const std::uint32_t* offsets = Region<std::uint32_t>(LeafOffsetsStart());
-      return {Region<char>(LeafArenaStart()) + offsets[slot],
-              static_cast<std::size_t>(offsets[slot + 1] - offsets[slot])};
-    }
+    NodePtr* MutableChildren() noexcept { return const_cast<NodePtr*>(Children()); }
 
     std::uint32_t count_;
     std::uint32_t meta_;
@@ -446,7 +310,7 @@ class AdaptiveImmutableHash {
 
   using NodePtr = typename TrieNode::NodePtr;
   enum class Kind : std::uint8_t { kEmpty = 0, kCompact = 1, kTrie = 2 };
-  enum class Op { kInsert, kUpdate, kSet, kErase };
+  enum class Op { kInsert, kUpdate, kSet };
 
   struct HashedEntry {
     std::uint64_t hash;
@@ -473,10 +337,7 @@ class AdaptiveImmutableHash {
   AdaptiveImmutableHash& operator=(const AdaptiveImmutableHash& other) {
     if (this == &other) return *this;
     AdaptiveImmutableHash copy(other);
-    Clear();
-    std::get<1>(kind_and_hash_) = copy.Hasher();
-    InitStorage(std::move(copy));
-    return *this;
+    return *this = std::move(copy);
   }
   AdaptiveImmutableHash& operator=(AdaptiveImmutableHash&& other) noexcept(
       std::is_nothrow_move_assignable_v<Hash> &&
@@ -492,8 +353,7 @@ class AdaptiveImmutableHash {
 
   static AdaptiveImmutableHash FromSortedUniqueEntries(std::vector<Entry> entries,
                                                        PackedStringLess = {}) {
-    AdaptiveImmutableHash empty;
-    if (entries.empty()) return empty;
+    if (entries.empty()) return {};
     for (std::size_t i = 1; i < entries.size(); ++i) {
       if (!(entries[i - 1].first < entries[i].first)) {
         throw std::invalid_argument("HashTrie entries must be sorted and unique");
@@ -521,14 +381,13 @@ class AdaptiveImmutableHash {
       arena = AddBytes(arena, Payload(entry));
       previous = entry.first;
     }
-    if (!sorted_unique) {
-      return empty.ApplyBatch<Op::kSet>(count, entry_at);
-    }
+    if (!sorted_unique) return empty.ApplyBatch<Op::kSet>(count, entry_at);
     if (auto bytes = CompactBytes(count, arena)) {
-      auto block = Block::Build(count, *bytes, [&](auto emit) {
-        for (std::size_t i = 0; i < count; ++i) emit(entry_at(i));
-      });
-      return AdaptiveImmutableHash(std::move(block), empty.Hasher());
+      return AdaptiveImmutableHash(
+          Block::Build(count, *bytes, [&](auto emit) {
+            for (std::size_t i = 0; i < count; ++i) emit(entry_at(i));
+          }),
+          empty.Hasher());
     }
     std::vector<HashedEntry> items;
     items.reserve(count);
@@ -538,7 +397,7 @@ class AdaptiveImmutableHash {
     }
     std::vector<HashedEntry> scratch(count);
     return AdaptiveImmutableHash(
-        BuildTrieFromUnique(items.data(), scratch.data(), count, 0, true), empty.Hasher());
+        BuildTrieFromUnique(items.data(), scratch.data(), count, 0), empty.Hasher());
   }
 
   bool Empty() const noexcept { return Size() == 0; }
@@ -560,21 +419,11 @@ class AdaptiveImmutableHash {
   template <typename Lookup, typename V = Value,
             std::enable_if_t<std::is_same_v<V, PackedString>, int> = 0>
   std::optional<std::string_view> FindView(const Lookup& key) const noexcept {
-    const std::string_view sv = detail::HashLookupView(key);
-    const Kind kind = GetKind();
-    if (kind == Kind::kCompact) {
-      const Block* block = storage_.block.get();
-      const auto [i, found] = block->Locate(sv, PackedStringLess{});
-      if (found) return block->EntryAt(i).second;
-      return std::nullopt;
-    }
-    if (kind == Kind::kTrie) {
-      const TrieNode* leaf = LocateLeaf(storage_.trie.get(), Hasher()(sv));
-      if (!leaf) return std::nullopt;
-      const auto [i, found] = leaf->Locate(sv);
-      if (found) return leaf->EntryAt(i).second;
-    }
-    return std::nullopt;
+    return LocateEntry(
+        detail::HashLookupView(key), std::optional<std::string_view>{},
+        [](const auto* container, std::size_t i) -> std::optional<std::string_view> {
+          return container->EntryAt(i).second;
+        });
   }
 
   template <typename V = Value, std::enable_if_t<!std::is_same_v<V, PackedString>, int> = 0>
@@ -585,30 +434,15 @@ class AdaptiveImmutableHash {
   template <typename Lookup, typename V = Value,
             std::enable_if_t<!std::is_same_v<V, PackedString>, int> = 0>
   const Value* FindAs(const Lookup& key) const noexcept {
-    const std::string_view sv = detail::HashLookupView(key);
-    const Kind kind = GetKind();
-    if (kind == Kind::kCompact) {
-      const Block* block = storage_.block.get();
-      const auto [i, found] = block->Locate(sv, PackedStringLess{});
-      if (!found) return nullptr;
-      if constexpr (kScoreVal) return block->ScoreAt(i);
-      else {
-        static constexpr UnitValue present{};
-        return &present;
-      }
-    }
-    if (kind == Kind::kTrie) {
-      const TrieNode* leaf = LocateLeaf(storage_.trie.get(), Hasher()(sv));
-      if (!leaf) return nullptr;
-      const auto [i, found] = leaf->Locate(sv);
-      if (!found) return nullptr;
-      if constexpr (kScoreVal) return leaf->ScoreAt(i);
-      else {
-        static constexpr UnitValue present{};
-        return &present;
-      }
-    }
-    return nullptr;
+    return LocateEntry(
+        detail::HashLookupView(key), static_cast<const Value*>(nullptr),
+        [](const auto* container, std::size_t i) -> const Value* {
+          if constexpr (kScoreVal) return container->ScoreAt(i);
+          else {
+            static constexpr UnitValue present{};
+            return &present;
+          }
+        });
   }
 
   bool Contains(const PackedString& key) const noexcept { return ContainsAs(key.View()); }
@@ -652,26 +486,17 @@ class AdaptiveImmutableHash {
     }
     if (GetKind() == Kind::kCompact) {
       const Block* block = storage_.block.get();
-      std::vector<bool> removed(block->Size());
-      std::size_t count = block->Size();
-      std::size_t arena = block->ArenaSize();
-      for (; first != last; ++first) {
-        const auto [index, found] =
-            block->Locate(detail::HashLookupView(*first), PackedStringLess{});
-        if (found && !removed[index]) {
-          removed[index] = true;
-          if (--count == 0) return AdaptiveImmutableHash(BlockPtr{}, Hasher());
-          arena -= Payload(block->EntryAt(index));
-        }
-      }
-      if (count == block->Size()) return *this;
-      auto bytes = CompactBytes(count, arena);
-      auto next = Block::Build(count, *bytes, [&](auto emit) {
-        for (std::size_t i = 0; i < block->Size(); ++i) {
-          if (!removed[i]) emit(block->EntryAt(i));
-        }
-      });
-      return AdaptiveImmutableHash(std::move(next), Hasher());
+      auto next = FilterPackedEntries<BlockPtr>(
+          block, block->ArenaSize(),
+          [&](std::string_view key) { return block->Locate(key, PackedStringLess{}); },
+          [&](auto&& mark) {
+            for (; first != last; ++first) mark(detail::HashLookupView(*first));
+          },
+          [](std::size_t count, std::size_t arena, auto emit) {
+            return Block::Build(count, *CompactBytes(count, arena), emit);
+          });
+      if (!next) return *this;
+      return AdaptiveImmutableHash(std::move(*next), Hasher());
     }
 
     std::vector<HashedKey> keys;
@@ -717,45 +542,23 @@ class AdaptiveImmutableHash {
 
   template <typename F>
   bool ForEachUntil(F&& fn) const {
-    const Kind kind = GetKind();
-    if (kind == Kind::kCompact) {
-      const Block* block = storage_.block.get();
-      for (std::size_t i = 0; i < block->Size(); ++i) {
-        if (!block->Visit(i, fn)) return false;
+    return VisitContainersUntil([&](const auto* node) {
+      for (std::size_t i = 0; i < node->Size(); ++i) {
+        if (!node->Visit(i, fn)) return false;
       }
       return true;
-    }
-    if (kind == Kind::kTrie) {
-      return ForEachNodeUntil(storage_.trie.get(), [&](const EntryView& e) {
-        const PackedString key(e.first);
-        if constexpr (kHashVal) {
-          const PackedString val(e.second);
-          return fn(key, val);
-        } else {
-          return fn(key, e.second);
-        }
-      });
-    }
-    return true;
+    });
   }
 
   template <typename F>
   bool ForEachViewUntil(F&& fn) const {
-    const Kind kind = GetKind();
-    if (kind == Kind::kCompact) {
-      const Block* block = storage_.block.get();
-      for (std::size_t i = 0; i < block->Size(); ++i) {
-        const auto e = block->EntryAt(i);
+    return VisitContainersUntil([&](const auto* node) {
+      for (std::size_t i = 0; i < node->Size(); ++i) {
+        const auto e = node->EntryAt(i);
         if (!fn(e.first, e.second)) return false;
       }
       return true;
-    }
-    if (kind == Kind::kTrie) {
-      return ForEachNodeUntil(storage_.trie.get(), [&](const EntryView& e) {
-        return fn(e.first, e.second);
-      });
-    }
-    return true;
+    });
   }
 
   template <typename F>
@@ -862,11 +665,27 @@ class AdaptiveImmutableHash {
   static const TrieNode* LocateLeaf(const TrieNode* node, std::uint64_t hash) noexcept {
     std::size_t shift = 0;
     while (node && node->IsBranch()) {
-      const std::uint32_t slot = static_cast<std::uint32_t>((hash >> shift) & kBranchMask);
-      node = node->FindChild(slot);
+      node = node->FindChild(static_cast<std::uint32_t>((hash >> shift) & kBranchMask));
       shift += kBranchBits;
     }
     return node;
+  }
+
+  template <typename Result, typename Extract>
+  Result LocateEntry(std::string_view sv, Result miss, Extract&& extract) const noexcept {
+    const Kind kind = GetKind();
+    if (kind == Kind::kCompact) {
+      const Block* block = storage_.block.get();
+      const auto [i, found] = block->Locate(sv, PackedStringLess{});
+      return found ? extract(block, i) : miss;
+    }
+    if (kind == Kind::kTrie) {
+      const TrieNode* leaf = LocateLeaf(storage_.trie.get(), Hasher()(sv));
+      if (!leaf) return miss;
+      const auto [i, found] = leaf->Locate(sv);
+      return found ? extract(leaf, i) : miss;
+    }
+    return miss;
   }
 
   static int NodeHeight(const TrieNode* node) noexcept {
@@ -882,20 +701,48 @@ class AdaptiveImmutableHash {
   }
 
   template <typename F>
-  static bool ForEachNodeUntil(const TrieNode* node, F&& fn) {
+  static bool ForEachLeafUntil(const TrieNode* node, F&& fn) {
     if (!node) return true;
-    if (node->IsLeaf()) {
-      for (std::size_t i = 0; i < node->Size(); ++i) {
-        if (!fn(node->EntryAt(i))) return false;
-      }
-      return true;
-    }
+    if (node->IsLeaf()) return fn(node);
     const std::size_t n = node->ChildCount();
     const NodePtr* children = node->Children();
     for (std::size_t i = 0; i < n; ++i) {
-      if (!ForEachNodeUntil(children[i].get(), fn)) return false;
+      if (!ForEachLeafUntil(children[i].get(), fn)) return false;
     }
     return true;
+  }
+
+  template <typename Visitor>
+  bool VisitContainersUntil(Visitor&& visit) const {
+    const Kind kind = GetKind();
+    if (kind == Kind::kCompact) return visit(storage_.block.get());
+    if (kind == Kind::kTrie) return ForEachLeafUntil(storage_.trie.get(), visit);
+    return true;
+  }
+
+  template <typename Ptr, typename Source, typename LocateFn, typename ForEachKey, typename BuildFn>
+  static std::optional<Ptr> FilterPackedEntries(const Source* src, std::size_t arena,
+                                                LocateFn&& locate, ForEachKey&& for_each_key,
+                                                BuildFn&& build) {
+    const std::size_t n = src->Size();
+    std::vector<bool> removed(n);
+    std::size_t remaining = n;
+    for_each_key([&](std::string_view key) {
+      if (remaining == 0) return;
+      const auto [at, found] = locate(key);
+      if (found && !removed[at]) {
+        removed[at] = true;
+        --remaining;
+        arena -= Payload(src->EntryAt(at));
+      }
+    });
+    if (remaining == n) return std::nullopt;
+    if (remaining == 0) return Ptr{};
+    return build(remaining, arena, [&](auto emit) {
+      for (std::size_t i = 0; i < n; ++i) {
+        if (!removed[i]) emit(src->EntryAt(i));
+      }
+    });
   }
 
   static bool ShouldSplitLeaf(std::size_t count, std::size_t bytes, std::size_t shift) noexcept {
@@ -924,34 +771,37 @@ class AdaptiveImmutableHash {
     }
   }
 
-  // Build a subtrie from `count` unique entries in `items[0..count)` using `scratch[0..count)`.
-  // If `already_sorted` is true, entries within each bucket preserve sorted key order.
+  template <Op op, typename OldAt, typename NewAt, typename OnOld, typename OnNew>
+  static void MergeSortedEntries(std::size_t old_count, OldAt&& old_at,
+                                 std::size_t new_count, NewAt&& new_at,
+                                 OnOld&& on_old, OnNew&& on_new) {
+    std::size_t i = 0;
+    for (std::size_t j = 0; j < new_count; ++j) {
+      const std::string_view new_key = new_at(j).first;
+      while (i < old_count && old_at(i).first < new_key) on_old(i++);
+      if (i < old_count && old_at(i).first == new_key) {
+        if constexpr (op == Op::kInsert) on_old(i++);
+        else {
+          ++i;
+          on_new(j);
+        }
+      } else {
+        on_new(j);
+      }
+    }
+    while (i < old_count) on_old(i++);
+  }
+
+  // Build a subtrie from `count` sorted unique entries in `items[0..count)` using `scratch`.
   static NodePtr BuildTrieFromUnique(HashedEntry* items, HashedEntry* scratch,
-                                     std::size_t count, std::size_t shift,
-                                     bool already_sorted) {
+                                     std::size_t count, std::size_t shift) {
     std::size_t arena = 0;
     for (std::size_t i = 0; i < count; ++i) arena = AddBytes(arena, Payload(items[i].entry));
     const auto leaf_bytes = TrieNode::LeafAllocationBytes(count, arena);
-    if (!leaf_bytes && count == 1) {
-      throw std::length_error("HashTrie entry exceeds leaf byte limit");
+    if (!leaf_bytes && (count == 1 || shift > kMaxShift)) {
+      throw std::length_error("HashTrie leaf exceeds byte limit");
     }
     if (leaf_bytes && !ShouldSplitLeaf(count, *leaf_bytes, shift)) {
-      if (!already_sorted && count > 1) {
-        std::sort(items, items + count, [](const HashedEntry& a, const HashedEntry& b) {
-          return a.entry.first < b.entry.first;
-        });
-      }
-      return TrieNode::BuildLeaf(count, *leaf_bytes, [&](auto emit) {
-        for (std::size_t i = 0; i < count; ++i) emit(items[i].entry);
-      });
-    }
-    if (shift > kMaxShift) {
-      if (!leaf_bytes) throw std::length_error("HashTrie collision leaf exceeds limits");
-      if (!already_sorted && count > 1) {
-        std::sort(items, items + count, [](const HashedEntry& a, const HashedEntry& b) {
-          return a.entry.first < b.entry.first;
-        });
-      }
       return TrieNode::BuildLeaf(count, *leaf_bytes, [&](auto emit) {
         for (std::size_t i = 0; i < count; ++i) emit(items[i].entry);
       });
@@ -968,28 +818,29 @@ class AdaptiveImmutableHash {
       if (counts[b] == 0) continue;
       bitmap |= (std::uint32_t{1} << b);
       children[child_count++] = BuildTrieFromUnique(
-          scratch + starts[b], items + starts[b], counts[b], shift + kBranchBits,
-          already_sorted);
+          scratch + starts[b], items + starts[b], counts[b], shift + kBranchBits);
     }
     return TrieNode::MakeBranchMoved(bitmap, count, children.data(), child_count);
   }
 
-  NodePtr SplitLeafWithChange(const TrieNode* leaf, std::size_t at, bool found,
+  template <typename Source>
+  NodePtr BuildTrieWithChange(const Source* src, std::size_t at, bool found,
                               const EntryView& replacement, std::uint64_t rep_hash,
                               std::size_t next_count, std::size_t shift) const {
+    const std::size_t old_count = src ? src->Size() : 0;
     std::vector<HashedEntry> items;
     items.reserve(next_count);
     for (std::size_t i = 0; i < at; ++i) {
-      const EntryView e = leaf->EntryAt(i);
+      const EntryView e = src->EntryAt(i);
       items.push_back({Hasher()(e.first), e});
     }
     items.push_back({rep_hash, replacement});
-    for (std::size_t i = at + found; i < leaf->Size(); ++i) {
-      const EntryView e = leaf->EntryAt(i);
+    for (std::size_t i = at + found; i < old_count; ++i) {
+      const EntryView e = src->EntryAt(i);
       items.push_back({Hasher()(e.first), e});
     }
     std::vector<HashedEntry> scratch(next_count);
-    return BuildTrieFromUnique(items.data(), scratch.data(), next_count, shift, true);
+    return BuildTrieFromUnique(items.data(), scratch.data(), next_count, shift);
   }
 
   template <Op op>
@@ -1009,28 +860,26 @@ class AdaptiveImmutableHash {
       } else if constexpr (op == Op::kUpdate) {
         if (!found) return std::nullopt;
       }
-      const std::size_t old_count = node->Size();
-      const std::size_t next_count = old_count + (found ? 0 : 1);
+      const std::size_t next_count = node->Size() + (found ? 0 : 1);
       std::size_t arena = node->LeafArenaSize();
       if (found) arena -= Payload(node->EntryAt(at));
       arena = AddBytes(arena, Payload(entry));
       const auto leaf_bytes = TrieNode::LeafAllocationBytes(next_count, arena);
+      if (!leaf_bytes && (next_count == 1 || shift > kMaxShift)) {
+        throw std::length_error("HashTrie leaf exceeds byte limit");
+      }
       if (leaf_bytes && !ShouldSplitLeaf(next_count, *leaf_bytes, shift)) {
         return node->SpliceLeaf(at, found, &entry, next_count, *leaf_bytes);
       }
-      if (shift > kMaxShift) {
-        if (!leaf_bytes) throw std::length_error("HashTrie leaf exceeds byte limit");
-        return node->SpliceLeaf(at, found, &entry, next_count, *leaf_bytes);
-      }
-      return SplitLeafWithChange(node.get(), at, found, entry, hash, next_count, shift);
+      return BuildTrieWithChange(node.get(), at, found, entry, hash, next_count, shift);
     }
 
     const std::uint32_t slot = static_cast<std::uint32_t>((hash >> shift) & kBranchMask);
     const std::uint32_t bit = std::uint32_t{1} << slot;
     const std::uint32_t map = node->Bitmap();
-    const bool present = (map & bit) != 0;
+    const NodePtr empty;
     const NodePtr& child =
-        present ? node->Children()[detail::PopCount32(map & (bit - 1))] : EmptyNode();
+        (map & bit) != 0 ? node->Children()[detail::PopCount32(map & (bit - 1))] : empty;
     if constexpr (op == Op::kSet) {
       return node->WithReplacedChild(slot, WriteNode<op>(child, hash, entry, shift + kBranchBits));
     } else {
@@ -1081,39 +930,20 @@ class AdaptiveImmutableHash {
     const Block* block = GetKind() == Kind::kCompact ? storage_.block.get() : nullptr;
     const auto [at, found] =
         block ? block->Locate(key, PackedStringLess{}) : std::pair<std::size_t, bool>{0, false};
-    if ((op == Op::kInsert && found) || (op == Op::kUpdate && !found)) {
-      return std::nullopt;
-    }
-    const std::size_t old_count = block ? block->Size() : 0;
-    const std::size_t count = old_count + (found ? 0 : 1);
+    if ((op == Op::kInsert && found) || (op == Op::kUpdate && !found)) return std::nullopt;
+    const std::size_t count = (block ? block->Size() : 0) + (found ? 0 : 1);
     std::size_t arena = block ? block->ArenaSize() : 0;
     if (found) arena -= Payload(block->EntryAt(at));
     arena = AddBytes(arena, Payload(entry));
-    const auto bytes = CompactBytes(count, arena);
-    if (bytes) {
+    if (const auto bytes = CompactBytes(count, arena)) {
       if (block) {
-        return AdaptiveImmutableHash(
-            block->Splice(at, found, &entry, count, *bytes), Hasher());
+        return AdaptiveImmutableHash(block->Splice(at, found, &entry, count, *bytes), Hasher());
       }
       return AdaptiveImmutableHash(
           Block::Build(1, *bytes, [&](auto emit) { emit(entry); }), Hasher());
     }
-
-    // Promote from CompactBlock (or empty) to Hash-Trie.
-    std::vector<HashedEntry> items;
-    items.reserve(count);
-    for (std::size_t i = 0; i < at; ++i) {
-      const EntryView e = block->EntryAt(i);
-      items.push_back({Hasher()(e.first), e});
-    }
-    items.push_back({Hasher()(entry.first), entry});
-    for (std::size_t i = at + found; i < old_count; ++i) {
-      const EntryView e = block->EntryAt(i);
-      items.push_back({Hasher()(e.first), e});
-    }
-    std::vector<HashedEntry> scratch(count);
     return AdaptiveImmutableHash(
-        BuildTrieFromUnique(items.data(), scratch.data(), count, 0, true), Hasher());
+        BuildTrieWithChange(block, at, found, entry, Hasher()(key), count, 0), Hasher());
   }
 
   std::optional<AdaptiveImmutableHash> ChangeErase(std::string_view key) const {
@@ -1135,62 +965,81 @@ class AdaptiveImmutableHash {
     return AdaptiveImmutableHash(block->Splice(at, true, nullptr, count, *bytes), Hasher());
   }
 
+  template <typename HashedItem, typename Recurse>
+  static std::optional<NodePtr> UpdateBranchBatch(const NodePtr& node, HashedItem* items,
+                                                  HashedItem* scratch, std::size_t count,
+                                                  std::size_t shift, bool insert_missing,
+                                                  Recurse&& recurse) {
+    std::array<std::size_t, kFanout> starts{};
+    std::array<std::size_t, kFanout> counts{};
+    PartitionByHash(items, scratch, count, shift, &starts, &counts);
+
+    const std::uint32_t old_map = node->Bitmap();
+    const NodePtr* old_children = node->Children();
+    const NodePtr empty;
+    std::uint32_t new_map = 0;
+    std::array<NodePtr, kFanout> next_children;
+    std::size_t child_count = 0;
+    std::size_t total_size = 0;
+    bool any_changed = false;
+    std::size_t old_idx = 0;
+
+    auto keep = [&](std::size_t b, NodePtr child) {
+      new_map |= (std::uint32_t{1} << b);
+      total_size += child->Size();
+      next_children[child_count++] = std::move(child);
+    };
+
+    for (std::size_t b = 0; b < kFanout; ++b) {
+      const bool had_old = (old_map & (std::uint32_t{1} << b)) != 0;
+      const NodePtr& old_child = had_old ? old_children[old_idx++] : empty;
+      if (counts[b] == 0) {
+        if (had_old) keep(b, old_child);
+        continue;
+      }
+      if (!had_old && !insert_missing) continue;
+      auto updated = recurse(old_child, scratch + starts[b], items + starts[b], counts[b]);
+      if (!updated) {
+        if (had_old) keep(b, old_child);
+        continue;
+      }
+      any_changed = true;
+      if (*updated) keep(b, std::move(*updated));
+    }
+    if (!any_changed) return std::nullopt;
+    if (child_count == 0) return NodePtr{};
+    if (child_count == 1 && TrieNode::CanCollapseLeaf(next_children[0].get())) {
+      return std::move(next_children[0]);
+    }
+    return TrieNode::MakeBranchMoved(new_map, total_size, next_children.data(), child_count);
+  }
+
   template <Op op>
   NodePtr ApplyBatchToNode(const NodePtr& node, HashedEntry* items, HashedEntry* scratch,
                            std::size_t count, std::size_t shift) const {
     if (count == 0) return node;
-    if (!node) {
-      return BuildTrieFromUnique(items, scratch, count, shift, false);
-    }
+    if (!node) return BuildTrieFromUnique(items, scratch, count, shift);
     if (node->IsLeaf()) {
-      if (count > 1) {
-        std::sort(items, items + count, [](const HashedEntry& a, const HashedEntry& b) {
-          return a.entry.first < b.entry.first;
-        });
-      }
       std::vector<HashedEntry> merged;
       merged.reserve(node->Size() + count);
-      std::size_t i = 0;
-      std::size_t j = 0;
       bool changed = false;
-      while (i < node->Size() && j < count) {
-        const EntryView old_e = node->EntryAt(i);
-        const HashedEntry& new_e = items[j];
-        if (old_e.first < new_e.entry.first) {
-          merged.push_back({0, old_e});
-          ++i;
-        } else if (new_e.entry.first < old_e.first) {
-          merged.push_back(new_e);
-          changed = true;
-          ++j;
-        } else {
-          if constexpr (op == Op::kInsert) {
-            merged.push_back({0, old_e});
-          } else {
-            merged.push_back(new_e);
+      MergeSortedEntries<op>(
+          node->Size(), [&](std::size_t i) { return node->EntryAt(i); },
+          count, [&](std::size_t j) { return items[j].entry; },
+          [&](std::size_t i) { merged.push_back({0, node->EntryAt(i)}); },
+          [&](std::size_t j) {
+            merged.push_back(items[j]);
             changed = true;
-          }
-          ++i;
-          ++j;
-        }
-      }
-      while (i < node->Size()) merged.push_back({0, node->EntryAt(i++)});
-      while (j < count) {
-        merged.push_back(items[j++]);
-        changed = true;
-      }
+          });
       if (!changed) return node;
 
       std::size_t arena = 0;
       for (const auto& item : merged) arena = AddBytes(arena, Payload(item.entry));
       const auto leaf_bytes = TrieNode::LeafAllocationBytes(merged.size(), arena);
-      if (leaf_bytes && !ShouldSplitLeaf(merged.size(), *leaf_bytes, shift)) {
-        return TrieNode::BuildLeaf(merged.size(), *leaf_bytes, [&](auto emit) {
-          for (const auto& item : merged) emit(item.entry);
-        });
+      if (!leaf_bytes && (merged.size() == 1 || shift > kMaxShift)) {
+        throw std::length_error("HashTrie leaf exceeds byte limit");
       }
-      if (shift > kMaxShift) {
-        if (!leaf_bytes) throw std::length_error("HashTrie leaf exceeds byte limit");
+      if (leaf_bytes && !ShouldSplitLeaf(merged.size(), *leaf_bytes, shift)) {
         return TrieNode::BuildLeaf(merged.size(), *leaf_bytes, [&](auto emit) {
           for (const auto& item : merged) emit(item.entry);
         });
@@ -1199,45 +1048,19 @@ class AdaptiveImmutableHash {
         if (item.hash == 0) item.hash = Hasher()(item.entry.first);
       }
       std::vector<HashedEntry> split_scratch(merged.size());
-      return BuildTrieFromUnique(merged.data(), split_scratch.data(), merged.size(), shift, true);
+      return BuildTrieFromUnique(merged.data(), split_scratch.data(), merged.size(), shift);
     }
 
-    // Branch node: partition incoming batch by current hash bits and update touched slots once.
-    std::array<std::size_t, kFanout> starts{};
-    std::array<std::size_t, kFanout> counts{};
-    PartitionByHash(items, scratch, count, shift, &starts, &counts);
-
-    const std::uint32_t old_map = node->Bitmap();
-    const NodePtr* old_children = node->Children();
-    std::uint32_t new_map = 0;
-    std::array<NodePtr, kFanout> next_children;
-    std::size_t child_count = 0;
-    std::size_t total_size = 0;
-    bool any_changed = false;
-    std::size_t old_idx = 0;
-
-    for (std::size_t b = 0; b < kFanout; ++b) {
-      const bool had_old = (old_map & (std::uint32_t{1} << b)) != 0;
-      const NodePtr& old_child = had_old ? old_children[old_idx++] : EmptyNode();
-      if (counts[b] == 0) {
-        if (had_old) {
-          new_map |= (std::uint32_t{1} << b);
-          total_size += old_child->Size();
-          next_children[child_count++] = old_child;
-        }
-        continue;
-      }
-      NodePtr updated = ApplyBatchToNode<op>(
-          old_child, scratch + starts[b], items + starts[b], counts[b], shift + kBranchBits);
-      if (updated.get() != old_child.get()) any_changed = true;
-      if (updated) {
-        new_map |= (std::uint32_t{1} << b);
-        total_size += updated->Size();
-        next_children[child_count++] = std::move(updated);
-      }
-    }
-    if (!any_changed) return node;
-    return TrieNode::MakeBranchMoved(new_map, total_size, next_children.data(), child_count);
+    auto updated = UpdateBranchBatch(
+        node, items, scratch, count, shift, true,
+        [&](const NodePtr& old_child, HashedEntry* sub_items, HashedEntry* sub_scratch,
+            std::size_t sub_count) -> std::optional<NodePtr> {
+          NodePtr next = ApplyBatchToNode<op>(old_child, sub_items, sub_scratch, sub_count,
+                                              shift + kBranchBits);
+          if (next.get() == old_child.get()) return std::nullopt;
+          return next;
+        });
+    return updated ? std::move(*updated) : node;
   }
 
   std::optional<NodePtr> EraseBatchFromNode(const NodePtr& node, HashedKey* keys,
@@ -1245,70 +1068,25 @@ class AdaptiveImmutableHash {
                                             std::size_t shift) const {
     if (!node || count == 0) return std::nullopt;
     if (node->IsLeaf()) {
-      std::vector<bool> removed(node->Size());
-      std::size_t remaining = node->Size();
-      std::size_t arena = node->LeafArenaSize();
-      for (std::size_t i = 0; i < count; ++i) {
-        const auto [at, found] = node->Locate(keys[i].key);
-        if (found && !removed[at]) {
-          removed[at] = true;
-          if (--remaining == 0) return NodePtr{};
-          arena -= Payload(node->EntryAt(at));
-        }
-      }
-      if (remaining == node->Size()) return std::nullopt;
-      const auto leaf_bytes = TrieNode::LeafAllocationBytes(remaining, arena);
-      return TrieNode::BuildLeaf(remaining, *leaf_bytes, [&](auto emit) {
-        for (std::size_t i = 0; i < node->Size(); ++i) {
-          if (!removed[i]) emit(node->EntryAt(i));
-        }
-      });
+      return FilterPackedEntries<NodePtr>(
+          node.get(), node->LeafArenaSize(),
+          [&](std::string_view key) { return node->Locate(key); },
+          [&](auto&& mark) {
+            for (std::size_t i = 0; i < count; ++i) mark(keys[i].key);
+          },
+          [](std::size_t remaining, std::size_t arena, auto emit) {
+            return TrieNode::BuildLeaf(
+                remaining, *TrieNode::LeafAllocationBytes(remaining, arena), emit);
+          });
     }
 
-    std::array<std::size_t, kFanout> starts{};
-    std::array<std::size_t, kFanout> counts{};
-    PartitionByHash(keys, scratch, count, shift, &starts, &counts);
-
-    const std::uint32_t old_map = node->Bitmap();
-    const NodePtr* old_children = node->Children();
-    std::uint32_t new_map = 0;
-    std::array<NodePtr, kFanout> next_children;
-    std::size_t child_count = 0;
-    std::size_t total_size = 0;
-    bool any_changed = false;
-    std::size_t old_idx = 0;
-
-    for (std::size_t b = 0; b < kFanout; ++b) {
-      const bool had_old = (old_map & (std::uint32_t{1} << b)) != 0;
-      if (!had_old) continue;
-      const NodePtr& old_child = old_children[old_idx++];
-      if (counts[b] == 0) {
-        new_map |= (std::uint32_t{1} << b);
-        total_size += old_child->Size();
-        next_children[child_count++] = old_child;
-        continue;
-      }
-      auto updated = EraseBatchFromNode(
-          old_child, scratch + starts[b], keys + starts[b], counts[b], shift + kBranchBits);
-      if (!updated) {
-        new_map |= (std::uint32_t{1} << b);
-        total_size += old_child->Size();
-        next_children[child_count++] = old_child;
-        continue;
-      }
-      any_changed = true;
-      if (*updated) {
-        new_map |= (std::uint32_t{1} << b);
-        total_size += (*updated)->Size();
-        next_children[child_count++] = std::move(*updated);
-      }
-    }
-    if (!any_changed) return std::nullopt;
-    if (child_count == 0) return NodePtr{};
-    if (child_count == 1 && TrieNode::CanCollapseLeaf(next_children[0].get())) {
-      return std::move(next_children[0]);
-    }
-    return TrieNode::MakeBranchMoved(new_map, total_size, next_children.data(), child_count);
+    return UpdateBranchBatch(
+        node, keys, scratch, count, shift, false,
+        [&](const NodePtr& old_child, HashedKey* sub_keys, HashedKey* sub_scratch,
+            std::size_t sub_count) {
+          return EraseBatchFromNode(old_child, sub_keys, sub_scratch, sub_count,
+                                    shift + kBranchBits);
+        });
   }
 
   template <Op op, typename EntryAt>
@@ -1324,9 +1102,7 @@ class AdaptiveImmutableHash {
     changes.reserve(count);
     for (std::size_t i = 0; i < count; ++i) changes.push_back(entry_at(i));
 
-    const auto less = [](const EntryView& a, const EntryView& b) {
-      return a.first < b.first;
-    };
+    const auto less = [](const EntryView& a, const EntryView& b) { return a.first < b.first; };
     if (!std::is_sorted(changes.begin(), changes.end(), less)) {
       std::stable_sort(changes.begin(), changes.end(), less);
     }
@@ -1352,24 +1128,14 @@ class AdaptiveImmutableHash {
       return AdaptiveImmutableHash(std::move(next), Hasher());
     }
 
-    // Empty or CompactBlock: merge sorted existing entries and sorted batch once.
     const Block* old = GetKind() == Kind::kCompact ? storage_.block.get() : nullptr;
     const std::size_t old_count = old ? old->Size() : 0;
     const auto merge = [&](auto emit) {
-      std::size_t i = 0;
-      for (const EntryView& e : changes) {
-        while (i < old_count && old->KeyAt(i) < e.first) emit(old->EntryAt(i++));
-        if (i < old_count && old->KeyAt(i) == e.first) {
-          if constexpr (op == Op::kInsert) emit(old->EntryAt(i++));
-          else {
-            ++i;
-            emit(e);
-          }
-        } else {
-          emit(e);
-        }
-      }
-      while (i < old_count) emit(old->EntryAt(i++));
+      MergeSortedEntries<op>(
+          old_count, [&](std::size_t i) { return old->EntryAt(i); },
+          changes.size(), [&](std::size_t j) { return changes[j]; },
+          [&](std::size_t i) { emit(old->EntryAt(i)); },
+          [&](std::size_t j) { emit(changes[j]); });
     };
 
     std::size_t total_count = 0;
@@ -1389,12 +1155,7 @@ class AdaptiveImmutableHash {
     merge([&](const EntryView& e) { items.push_back({Hasher()(e.first), e}); });
     std::vector<HashedEntry> scratch(total_count);
     return AdaptiveImmutableHash(
-        BuildTrieFromUnique(items.data(), scratch.data(), total_count, 0, true), Hasher());
-  }
-
-  static const NodePtr& EmptyNode() noexcept {
-    static const NodePtr kNull{};
-    return kNull;
+        BuildTrieFromUnique(items.data(), scratch.data(), total_count, 0), Hasher());
   }
 
 #ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS

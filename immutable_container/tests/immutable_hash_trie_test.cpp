@@ -368,7 +368,46 @@ void TestConcurrentReadersAndSnapshots() {
   Check(!failed.load(), "concurrent version readers observed consistent snapshots");
 }
 
+template <typename Map, typename = void>
+struct HasFindMember : std::false_type {};
+template <typename Map>
+struct HasFindMember<Map, std::void_t<decltype(&Map::Find)>> : std::true_type {};
+
+void TestBatchCollapseAndImtMapContract() {
+  using Policy = HashTriePolicy<2, 64, 3, 4, 128>;
+  using Hash = AdaptiveImmutableHash<PackedString, Counted, Policy, ConstantHash>;
+
+  Check(Counted::Counter::live.load() == 0, "starts clean before batch collapse test");
+  {
+    Hash h;
+    const std::string big(200, 'B');
+    h = h.SetView("k1", big);
+    h = h.SetView("k2", big);
+    Check(h.Height() > 1, "two oversized colliding entries form deep branch chain");
+    const std::pair<std::string_view, std::string_view> shrunk[] = {{"k1", "a"}, {"k2", "b"}};
+    h = h.SetBatchViews(2, [&](std::size_t i) { return shrunk[i]; });
+    Check(h.Height() == 1, "SetBatchViews shrinking colliding leaf collapses single-child chain");
+    Check(h.FindView("k1") == "a" && h.FindView("k2") == "b", "shrunk values preserved");
+  }
+  Check(Counted::Counter::live.load() == 0, "zero leaks after batch collapse test");
+
+  using ImtHashMap =
+      ImtMap<PackedString, PackedString, PackedStringLess, NonAtomicRefCount,
+             AdaptiveImmutableHash<PackedString, NonAtomicRefCount>>;
+  static_assert(!HasFindMember<ImtHashMap>::value,
+                "ImtMap<AdaptiveImmutableHash<PackedString>> must not expose Find()");
+  ImtHashMap m;
+  m = m.SetView("a", "b");
+  Check(m.FindView("a") == "b", "ImtMap view-only hash specialization works");
+}
+
 }  // namespace
+
+template class immutable_container::ImtMap<
+    immutable_container::PackedString, immutable_container::PackedString,
+    immutable_container::PackedStringLess, immutable_container::NonAtomicRefCount,
+    immutable_container::AdaptiveImmutableHash<immutable_container::PackedString,
+                                               immutable_container::NonAtomicRefCount>>;
 
 int main() {
   TestBasicLifecycleAndPromotion<3>();
@@ -381,6 +420,7 @@ int main() {
   TestBulkFromEntryViewsAndBatches();
   TestRandomizedModelEquivalence();
   TestConcurrentReadersAndSnapshots();
+  TestBatchCollapseAndImtMapContract();
   std::cout << "immutable_hash_trie_test passed\n";
   return 0;
 }

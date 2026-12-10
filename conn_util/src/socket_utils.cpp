@@ -41,7 +41,8 @@ int CreateTcpListenSocket(const Endpoint& endpoint, int backlog) {
   }
 
   int reuse = 1;
-  if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) != 0 ||
+  if (fcntl(fd, F_SETFD, FD_CLOEXEC) != 0 ||
+      setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) != 0 ||
       bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 ||
       listen(fd, backlog) != 0 || SetNonBlocking(fd) != 0) {
     const int saved = errno;
@@ -59,7 +60,8 @@ int CreateTcpClientSocket() {
     return -1;
   }
 
-  if (SetNonBlocking(fd) != 0 || SetTcpNoDelay(fd) != 0) {
+  if (fcntl(fd, F_SETFD, FD_CLOEXEC) != 0 || SetNonBlocking(fd) != 0 ||
+      SetTcpNoDelay(fd) != 0) {
     const int saved = errno;
     close(fd);
     errno = saved;

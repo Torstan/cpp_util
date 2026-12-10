@@ -1,5 +1,7 @@
 #include "conn_util/fd_notifier.h"
 
+#include "conn_util/socket_utils.h"
+
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -11,14 +13,6 @@
 namespace conn_util {
 
 namespace {
-
-bool SetFdNonBlocking(int fd) {
-  const int flags = fcntl(fd, F_GETFL, 0);
-  if (flags < 0) {
-    return false;
-  }
-  return fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
-}
 
 std::string SystemErrorMessage(int errnum) {
   char buf[128] = {};
@@ -43,7 +37,9 @@ FdNotifier::FdNotifier() {
   read_fd_ = fds[0];
   write_fd_ = fds[1];
 
-  if (!SetFdNonBlocking(read_fd_) || !SetFdNonBlocking(write_fd_)) {
+  if (SetNonBlocking(read_fd_) != 0 || SetNonBlocking(write_fd_) != 0 ||
+      fcntl(read_fd_, F_SETFD, FD_CLOEXEC) != 0 ||
+      fcntl(write_fd_, F_SETFD, FD_CLOEXEC) != 0) {
     close(read_fd_);
     close(write_fd_);
     read_fd_ = -1;
