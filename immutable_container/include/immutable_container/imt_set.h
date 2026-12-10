@@ -78,40 +78,24 @@ class ImtSet {
   }
 
   std::optional<ImtSet> Insert(const Key& key) const {
-    auto next = tree_.Insert(key, UnitValue{});
-    if (!next.has_value()) {
-      return std::nullopt;
-    }
-    return ImtSet(std::move(*next));
+    return FromOptionalTree(tree_.Insert(key, UnitValue{}));
   }
 
   template <typename Backend = Tree,
             typename = decltype(std::declval<const Backend&>().InsertView(
                 std::string_view{}, UnitValue{}))>
   std::optional<ImtSet> InsertView(std::string_view key) const {
-    auto next = tree_.InsertView(key, UnitValue{});
-    if (!next.has_value()) {
-      return std::nullopt;
-    }
-    return ImtSet(std::move(*next));
+    return FromOptionalTree(tree_.InsertView(key, UnitValue{}));
   }
 
   std::optional<ImtSet> Erase(const Key& key) const {
-    auto next = tree_.Erase(key);
-    if (!next.has_value()) {
-      return std::nullopt;
-    }
-    return ImtSet(std::move(*next));
+    return FromOptionalTree(tree_.Erase(key));
   }
 
   template <typename Backend = Tree,
             typename = decltype(std::declval<const Backend&>().EraseView(std::string_view{}))>
   std::optional<ImtSet> EraseView(std::string_view key) const {
-    auto next = tree_.EraseView(key);
-    if (!next.has_value()) {
-      return std::nullopt;
-    }
-    return ImtSet(std::move(*next));
+    return FromOptionalTree(tree_.EraseView(key));
   }
 
   template <typename ForwardIt, typename Backend = Tree,
@@ -137,19 +121,13 @@ class ImtSet {
 
   ImtSet Add(const Key& key) const {
     auto inserted = Insert(key);
-    if (inserted.has_value()) {
-      return *inserted;
-    }
-    return *this;
+    return inserted ? std::move(*inserted) : *this;
   }
 
   std::vector<Key> ToVector() const {
     std::vector<Key> result;
-    const auto pairs = tree_.ToVector();
-    result.reserve(pairs.size());
-    for (const auto& item : pairs) {
-      result.push_back(item.first);
-    }
+    result.reserve(Size());
+    ForEach([&result](const Key& key) { result.push_back(key); });
     return result;
   }
 
@@ -184,6 +162,10 @@ class ImtSet {
 
  private:
   explicit ImtSet(Tree tree) : tree_(std::move(tree)) {}
+  static std::optional<ImtSet> FromOptionalTree(std::optional<Tree> tree) {
+    if (!tree) return std::nullopt;
+    return ImtSet(std::move(*tree));
+  }
 
   Tree tree_;
 };

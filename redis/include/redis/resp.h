@@ -67,27 +67,18 @@ struct Frame {
   std::size_t index = 0;
 };
 
-inline RespResult MakeResult(RespStatus status, std::size_t consumed,
-                             RespValue* value, const char* error) noexcept {
-  return RespResult{status, consumed, value, error};
-}
-
 inline LineResult ReadLine(std::string_view input, std::size_t begin) noexcept {
   if (begin > input.size()) {
     return LineResult{RespStatus::kNeedMore, begin, 0, begin, ""};
   }
-
-  for (std::size_t i = begin; i < input.size(); ++i) {
-    if (input[i] == '\n') {
-      if (i == begin || input[i - 1] != '\r') {
-        return LineResult{RespStatus::kError, begin, 0, i + 1,
-                          "expected CRLF"};
-      }
-      return LineResult{RespStatus::kOk, begin, i - begin - 1, i + 1, ""};
-    }
+  const std::size_t lf = input.find('\n', begin);
+  if (lf == std::string_view::npos) {
+    return LineResult{RespStatus::kNeedMore, begin, 0, input.size(), ""};
   }
-
-  return LineResult{RespStatus::kNeedMore, begin, 0, input.size(), ""};
+  if (lf == begin || input[lf - 1] != '\r') {
+    return LineResult{RespStatus::kError, begin, 0, lf + 1, "expected CRLF"};
+  }
+  return LineResult{RespStatus::kOk, begin, lf - begin - 1, lf + 1, ""};
 }
 
 inline bool ParseSignedNumber(std::string_view text,
@@ -141,41 +132,24 @@ inline bool FitsSize(std::int64_t value) noexcept {
              static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max());
 }
 
-inline void AppendSignedInteger(std::int64_t value, std::string* out) {
+inline void AppendUnsignedInteger(std::uint64_t value, std::string* out) {
   char digits[32];
   char* end = digits + sizeof(digits);
   char* current = end;
-
-  const bool negative = value < 0;
-  std::uint64_t magnitude = 0;
-  if (negative) {
-    magnitude = static_cast<std::uint64_t>(-(value + 1)) + 1;
-  } else {
-    magnitude = static_cast<std::uint64_t>(value);
-  }
-
-  do {
-    *--current = static_cast<char>('0' + (magnitude % 10));
-    magnitude /= 10;
-  } while (magnitude != 0);
-
-  if (negative) {
-    *--current = '-';
-  }
-  out->append(current, static_cast<std::size_t>(end - current));
-}
-
-inline void AppendUnsignedInteger(std::size_t value, std::string* out) {
-  char digits[32];
-  char* end = digits + sizeof(digits);
-  char* current = end;
-
   do {
     *--current = static_cast<char>('0' + (value % 10));
     value /= 10;
   } while (value != 0);
-
   out->append(current, static_cast<std::size_t>(end - current));
+}
+
+inline void AppendSignedInteger(std::int64_t value, std::string* out) {
+  std::uint64_t magnitude = static_cast<std::uint64_t>(value);
+  if (value < 0) {
+    out->push_back('-');
+    magnitude = std::uint64_t{0} - magnitude;
+  }
+  AppendUnsignedInteger(magnitude, out);
 }
 
 inline std::size_t DecimalLength(std::size_t value) noexcept {
@@ -187,133 +161,103 @@ inline std::size_t DecimalLength(std::size_t value) noexcept {
   return length;
 }
 
-inline void ResetValue(RespValue* value) noexcept {
-  value->type = RespType::kNullBulkString;
-  value->text = std::string_view();
-  value->integer = 0;
-  value->elements = nullptr;
-  value->element_count = 0;
-}
-
 inline RespResult ParseValueAt(std::string_view input, std::size_t pos,
                                RespValue* target, RespValue* scratch,
                                std::size_t scratch_capacity,
                                std::size_t* next_free, RespLimits limits,
                                std::size_t active_array_depth) noexcept {
   if (pos >= input.size()) {
-    return MakeResult(RespStatus::kNeedMore, 0, nullptr, "");
+    return {RespStatus::kNeedMore, 0, nullptr, ""};
   }
 
-  ResetValue(target);
+  *target = RespValue{};
   const char prefix = input[pos];
-  if (prefix == '+' || prefix == '-') {
-    const LineResult line = ReadLine(input, pos + 1);
-    if (line.status != RespStatus::kOk) {
-      return MakeResult(line.status, 0, nullptr, line.error);
+  if (prefix != '+' && prefix != '-' && prefix != ':' && prefix != '$' &&
+      prefix != '*') {
+    return {RespStatus::kError, 0, nullptr, "unknown RESP type"};
+  }
+  if (prefix == '*') {
+    const std::size_t configured_depth =
+        limits.max_depth < kMaxParserDepth ? limits.max_depth : kMaxParserDepth;
+    if (active_array_depth + 1 > configured_depth) {
+      return {RespStatus::kError, 0, nullptr, "array depth limit"};
     }
-    target->type = prefix == '+' ? RespType::kSimpleString : RespType::kError;
-    target->text = std::string_view(input.data() + line.begin, line.size);
-    return MakeResult(RespStatus::kOk, line.next, target, "");
   }
 
+  const LineResult line = ReadLine(input, pos + 1);
+  if (line.status != RespStatus::kOk) {
+    return {line.status, 0, nullptr, line.error};
+  }
+  const std::string_view line_text(input.data() + line.begin, line.size);
+
+  if (prefix == '+' || prefix == '-') {
+    target->type = prefix == '+' ? RespType::kSimpleString : RespType::kError;
+    target->text = line_text;
+    return {RespStatus::kOk, line.next, target, ""};
+  }
   if (prefix == ':') {
-    const LineResult line = ReadLine(input, pos + 1);
-    if (line.status != RespStatus::kOk) {
-      return MakeResult(line.status, 0, nullptr, line.error);
-    }
     std::int64_t parsed = 0;
-    if (!ParseSignedNumber(std::string_view(input.data() + line.begin, line.size),
-                           &parsed)) {
-      return MakeResult(RespStatus::kError, 0, nullptr, "invalid integer");
+    if (!ParseSignedNumber(line_text, &parsed)) {
+      return {RespStatus::kError, 0, nullptr, "invalid integer"};
     }
     target->type = RespType::kInteger;
     target->integer = parsed;
-    return MakeResult(RespStatus::kOk, line.next, target, "");
+    return {RespStatus::kOk, line.next, target, ""};
   }
 
+  std::int64_t number = 0;
   if (prefix == '$') {
-    const LineResult line = ReadLine(input, pos + 1);
-    if (line.status != RespStatus::kOk) {
-      return MakeResult(line.status, 0, nullptr, line.error);
+    if (!ParseSignedNumber(line_text, &number)) {
+      return {RespStatus::kError, 0, nullptr, "invalid bulk length"};
     }
-    std::int64_t length = 0;
-    if (!ParseSignedNumber(std::string_view(input.data() + line.begin, line.size),
-                           &length)) {
-      return MakeResult(RespStatus::kError, 0, nullptr, "invalid bulk length");
-    }
-    if (length == -1) {
+    if (number == -1) {
       target->type = RespType::kNullBulkString;
-      return MakeResult(RespStatus::kOk, line.next, target, "");
+      return {RespStatus::kOk, line.next, target, ""};
     }
-    if (!FitsSize(length)) {
-      return MakeResult(RespStatus::kError, 0, nullptr, "invalid bulk length");
+    if (!FitsSize(number)) {
+      return {RespStatus::kError, 0, nullptr, "invalid bulk length"};
     }
-
-    const std::size_t bulk_size = static_cast<std::size_t>(length);
+    const std::size_t bulk_size = static_cast<std::size_t>(number);
     if (bulk_size > limits.max_bulk_bytes) {
-      return MakeResult(RespStatus::kError, 0, nullptr, "bulk length limit");
+      return {RespStatus::kError, 0, nullptr, "bulk length limit"};
     }
-    if (bulk_size > input.size() - line.next) {
-      return MakeResult(RespStatus::kNeedMore, 0, nullptr, "");
+    if (bulk_size > input.size() - line.next ||
+        input.size() - (line.next + bulk_size) < 2) {
+      return {RespStatus::kNeedMore, 0, nullptr, ""};
     }
     const std::size_t trailer = line.next + bulk_size;
-    if (input.size() - trailer < 2) {
-      return MakeResult(RespStatus::kNeedMore, 0, nullptr, "");
-    }
     if (input[trailer] != '\r' || input[trailer + 1] != '\n') {
-      return MakeResult(RespStatus::kError, 0, nullptr, "invalid bulk trailer");
+      return {RespStatus::kError, 0, nullptr, "invalid bulk trailer"};
     }
-
     target->type = RespType::kBulkString;
     target->text = std::string_view(input.data() + line.next, bulk_size);
-    return MakeResult(RespStatus::kOk, trailer + 2, target, "");
+    return {RespStatus::kOk, trailer + 2, target, ""};
   }
 
-  if (prefix == '*') {
-    const std::size_t value_depth = active_array_depth + 1;
-    const std::size_t configured_depth =
-        limits.max_depth < kMaxParserDepth ? limits.max_depth : kMaxParserDepth;
-    if (value_depth > configured_depth) {
-      return MakeResult(RespStatus::kError, 0, nullptr, "array depth limit");
-    }
-
-    const LineResult line = ReadLine(input, pos + 1);
-    if (line.status != RespStatus::kOk) {
-      return MakeResult(line.status, 0, nullptr, line.error);
-    }
-    std::int64_t count_value = 0;
-    if (!ParseSignedNumber(std::string_view(input.data() + line.begin, line.size),
-                           &count_value)) {
-      return MakeResult(RespStatus::kError, 0, nullptr, "invalid array length");
-    }
-    if (count_value == -1) {
-      target->type = RespType::kNullArray;
-      return MakeResult(RespStatus::kOk, line.next, target, "");
-    }
-    if (!FitsSize(count_value)) {
-      return MakeResult(RespStatus::kError, 0, nullptr, "invalid array length");
-    }
-
-    const std::size_t count = static_cast<std::size_t>(count_value);
-    if (count > limits.max_array_elements) {
-      return MakeResult(RespStatus::kError, 0, nullptr, "array length limit");
-    }
-    if (count > scratch_capacity - *next_free) {
-      return MakeResult(RespStatus::kNoMemory, 0, nullptr, "scratch exhausted");
-    }
-
-    target->type = RespType::kArray;
-    target->element_count = count;
-    if (count == 0) {
-      target->elements = nullptr;
-    } else {
-      target->elements = scratch + *next_free;
-      *next_free += count;
-    }
-    return MakeResult(RespStatus::kOk, line.next, target, "");
+  if (!ParseSignedNumber(line_text, &number)) {
+    return {RespStatus::kError, 0, nullptr, "invalid array length"};
   }
-
-  return MakeResult(RespStatus::kError, 0, nullptr, "unknown RESP type");
+  if (number == -1) {
+    target->type = RespType::kNullArray;
+    return {RespStatus::kOk, line.next, target, ""};
+  }
+  if (!FitsSize(number)) {
+    return {RespStatus::kError, 0, nullptr, "invalid array length"};
+  }
+  const std::size_t count = static_cast<std::size_t>(number);
+  if (count > limits.max_array_elements) {
+    return {RespStatus::kError, 0, nullptr, "array length limit"};
+  }
+  if (count > scratch_capacity - *next_free) {
+    return {RespStatus::kNoMemory, 0, nullptr, "scratch exhausted"};
+  }
+  target->type = RespType::kArray;
+  target->element_count = count;
+  if (count > 0) {
+    target->elements = scratch + *next_free;
+    *next_free += count;
+  }
+  return {RespStatus::kOk, line.next, target, ""};
 }
 
 }  // namespace detail
@@ -372,8 +316,7 @@ inline RespResult UnpackOne(std::string_view input, RespValue* scratch,
                             std::size_t scratch_capacity,
                             RespLimits limits = RespLimits{}) noexcept {
   if (scratch == nullptr || scratch_capacity == 0) {
-    return detail::MakeResult(RespStatus::kNoMemory, 0, nullptr,
-                              "scratch is empty");
+    return {RespStatus::kNoMemory, 0, nullptr, "scratch is empty"};
   }
 
   std::array<detail::Frame, detail::kMaxParserDepth> frames{};
@@ -392,20 +335,15 @@ inline RespResult UnpackOne(std::string_view input, RespValue* scratch,
     pos = parsed.consumed;
 
     if (current->type == RespType::kArray && current->element_count > 0) {
-      if (frame_count == frames.size()) {
-        return detail::MakeResult(RespStatus::kError, 0, nullptr,
-                                  "array depth limit");
-      }
-      frames[frame_count] =
+      frames[frame_count++] =
           detail::Frame{current->elements, current->element_count, 0};
-      ++frame_count;
       current = frames[frame_count - 1].elements;
       continue;
     }
 
     while (true) {
       if (frame_count == 0) {
-        return detail::MakeResult(RespStatus::kOk, pos, &scratch[0], "");
+        return {RespStatus::kOk, pos, &scratch[0], ""};
       }
 
       detail::Frame& frame = frames[frame_count - 1];

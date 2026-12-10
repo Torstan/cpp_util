@@ -124,6 +124,39 @@ void TestNonConstPointeeStaysMutable() {
   Require(ptr->Value() == 6, "SharedPtr<T> exposes mutable T when T is non-const");
 }
 
+template <typename CounterPolicy>
+void TestAssignOwnedChild() {
+  struct Node : public CounterPolicy::Counter {
+    int value;
+    immutable_container::SharedPtr<Node> next;
+    LifecycleCounts* counts;
+    Node(int v, immutable_container::SharedPtr<Node> n, LifecycleCounts* c)
+        : value(v), next(std::move(n)), counts(c) {
+      ++counts->constructed;
+    }
+    ~Node() { ++counts->destroyed; }
+  };
+  using Ptr = immutable_container::SharedPtr<Node>;
+
+  LifecycleCounts counts;
+  {
+    Ptr p = Ptr::Adopt(new Node(1, Ptr::Adopt(new Node(2, nullptr, &counts)), &counts));
+    p = p->next;
+    Require(p && p->value == 2 && p->Load() == 1, "copy-assigning owned child keeps child alive");
+    Require(counts.destroyed == 1, "parent destroyed after copy-assigning owned child");
+  }
+  Require(counts.destroyed == 2, "child destroyed after scope");
+
+  counts = {};
+  {
+    Ptr p = Ptr::Adopt(new Node(3, Ptr::Adopt(new Node(4, nullptr, &counts)), &counts));
+    p = std::move(p->next);
+    Require(p && p->value == 4 && p->Load() == 1, "move-assigning owned child keeps child alive");
+    Require(counts.destroyed == 1, "parent destroyed after move-assigning owned child");
+  }
+  Require(counts.destroyed == 2, "child destroyed after scope");
+}
+
 }  // namespace
 
 int main() {
@@ -136,6 +169,8 @@ int main() {
     TestNullPointerSupport<immutable_container::AtomicRefCount>();
     TestNonConstPointeeStaysMutable<immutable_container::NonAtomicRefCount>();
     TestNonConstPointeeStaysMutable<immutable_container::AtomicRefCount>();
+    TestAssignOwnedChild<immutable_container::NonAtomicRefCount>();
+    TestAssignOwnedChild<immutable_container::AtomicRefCount>();
     std::cout << "shared_ptr_test passed\n";
     return 0;
   } catch (const std::exception& e) {

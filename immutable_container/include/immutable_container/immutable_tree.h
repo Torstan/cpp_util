@@ -12,6 +12,7 @@
 #include <tuple>
 #include <type_traits>
 #ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
+#include <atomic>
 #include <unordered_set>
 #endif
 #include <utility>
@@ -66,20 +67,22 @@ class ImmutableTree {
           size(node_size),
           height(node_height) {
 #ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
-      ++live_node_count_;
+      live_node_count_.fetch_add(1, std::memory_order_relaxed);
 #endif
     }
 
     ~Node() {
 #ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
-      --live_node_count_;
+      live_node_count_.fetch_sub(1, std::memory_order_relaxed);
 #endif
     }
 
 #ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
-    static std::size_t LiveNodeCountForTest() { return live_node_count_; }
+    static std::size_t LiveNodeCountForTest() {
+      return live_node_count_.load(std::memory_order_relaxed);
+    }
 
-    inline static std::size_t live_node_count_ = 0;
+    inline static std::atomic<std::size_t> live_node_count_{0};
 #endif
   };
 
@@ -131,37 +134,27 @@ class ImmutableTree {
   bool Contains(const Key& key) const { return Find(key) != nullptr; }
 
   std::optional<ImmutableTree> Insert(const Key& key, const Value& value) const {
-    auto new_root = InsertNode(Root(), key, value);
-    if (!new_root.has_value()) {
-      return std::nullopt;
-    }
-    return ImmutableTree(std::move(*new_root), Compare());
+    return WrapOptional(WriteNode<WriteMode::kInsert>(Root(), key, value));
   }
 
   std::optional<ImmutableTree> Update(const Key& key, const Value& value) const {
-    auto new_root = UpdateNode(Root(), key, value);
-    if (!new_root.has_value()) {
-      return std::nullopt;
-    }
-    return ImmutableTree(std::move(*new_root), Compare());
+    return WrapOptional(WriteNode<WriteMode::kUpdate>(Root(), key, value));
   }
 
   std::optional<ImmutableTree> Erase(const Key& key) const {
-    auto new_root = EraseNode(Root(), key);
-    if (!new_root.has_value()) {
-      return std::nullopt;
-    }
-    return ImmutableTree(std::move(*new_root), Compare());
+    return WrapOptional(EraseNode(Root(), key));
   }
 
   ImmutableTree Set(const Key& key, const Value& value) const {
-    return ImmutableTree(SetNode(Root(), key, value), Compare());
+    return ImmutableTree(WriteNode<WriteMode::kSet>(Root(), key, value), Compare());
   }
 
   std::vector<std::pair<Key, Value>> ToVector() const {
     std::vector<std::pair<Key, Value>> result;
     result.reserve(Size());
-    AppendInOrder(Root(), &result);
+    ForEach([&result](const Key& key, const Value& value) {
+      result.emplace_back(key, value);
+    });
     return result;
   }
 
@@ -170,7 +163,10 @@ class ImmutableTree {
   // caller's responsibility. fn is invoked as fn(const Key&, const Value&).
   template <typename F>
   void ForEach(F&& fn) const {
-    ForEachInOrder(Root(), fn);
+    ForEachUntil([&fn](const Key& key, const Value& value) {
+      fn(key, value);
+      return true;
+    });
   }
 
   // Like ForEach, but fn returns bool: false short-circuits the walk.
@@ -213,11 +209,16 @@ class ImmutableTree {
   const NodePtr& Root() const { return std::get<0>(state_); }
   const Comp& Compare() const { return std::get<1>(state_); }
 
+  enum class WriteMode { kInsert, kUpdate, kSet };
+
+  std::optional<ImmutableTree> WrapOptional(std::optional<NodePtr> root) const {
+    if (!root) return std::nullopt;
+    return ImmutableTree(std::move(*root), Compare());
+  }
+
   static int Height(const NodePtr& node) { return node ? node->height : 0; }
 
   static std::size_t Size(const NodePtr& node) { return node ? node->size : 0; }
-
-  bool Less(const Key& lhs, const Key& rhs) const { return Compare()(lhs, rhs); }
 
   // Keep heterogeneous comparator overloads, including ones for character arrays.
   // Normalize pointer C strings before generic overloads so nullptr stays safe.
@@ -334,75 +335,38 @@ class ImmutableTree {
     return node;
   }
 
-  template <typename LookupKey, typename NodeValue>
-  std::optional<NodePtr> InsertNode(const NodePtr& node, const LookupKey& key,
-                                    const NodeValue& value) const {
+  template <WriteMode Mode, typename LookupKey, typename NodeValue>
+  auto WriteNode(const NodePtr& node, const LookupKey& key,
+                 const NodeValue& value) const
+      -> std::conditional_t<Mode == WriteMode::kSet, NodePtr, std::optional<NodePtr>> {
     if (!node) {
-      return MakeNode(key, value, nullptr, nullptr);
+      if constexpr (Mode == WriteMode::kUpdate) return std::nullopt;
+      else return MakeNode(key, value, nullptr, nullptr);
     }
-
     if (Compare()(key, node->key)) {
-      auto new_left = InsertNode(node->left, key, value);
-      if (!new_left.has_value()) {
-        return std::nullopt;
+      if constexpr (Mode == WriteMode::kSet) {
+        return Balance(MakeNode(node->key, node->value,
+                                WriteNode<Mode>(node->left, key, value), node->right));
+      } else {
+        auto next = WriteNode<Mode>(node->left, key, value);
+        if (!next) return std::nullopt;
+        auto rebuilt = MakeNode(node->key, node->value, std::move(*next), node->right);
+        return Mode == WriteMode::kInsert ? Balance(std::move(rebuilt)) : std::move(rebuilt);
       }
-      return Balance(MakeNode(node->key, node->value, std::move(*new_left), node->right));
     }
-
     if (Compare()(node->key, key)) {
-      auto new_right = InsertNode(node->right, key, value);
-      if (!new_right.has_value()) {
-        return std::nullopt;
+      if constexpr (Mode == WriteMode::kSet) {
+        return Balance(MakeNode(node->key, node->value, node->left,
+                                WriteNode<Mode>(node->right, key, value)));
+      } else {
+        auto next = WriteNode<Mode>(node->right, key, value);
+        if (!next) return std::nullopt;
+        auto rebuilt = MakeNode(node->key, node->value, node->left, std::move(*next));
+        return Mode == WriteMode::kInsert ? Balance(std::move(rebuilt)) : std::move(rebuilt);
       }
-      return Balance(MakeNode(node->key, node->value, node->left, std::move(*new_right)));
     }
-
-    return std::nullopt;
-  }
-
-  template <typename LookupKey, typename NodeValue>
-  std::optional<NodePtr> UpdateNode(const NodePtr& node, const LookupKey& key,
-                                    const NodeValue& value) const {
-    if (!node) {
-      return std::nullopt;
-    }
-
-    if (Compare()(key, node->key)) {
-      auto new_left = UpdateNode(node->left, key, value);
-      if (!new_left.has_value()) {
-        return std::nullopt;
-      }
-      return Balance(MakeNode(node->key, node->value, std::move(*new_left), node->right));
-    }
-
-    if (Compare()(node->key, key)) {
-      auto new_right = UpdateNode(node->right, key, value);
-      if (!new_right.has_value()) {
-        return std::nullopt;
-      }
-      return Balance(MakeNode(node->key, node->value, node->left, std::move(*new_right)));
-    }
-
-    return Balance(MakeNode(node->key, value, node->left, node->right));
-  }
-
-  template <typename LookupKey, typename NodeValue>
-  NodePtr SetNode(const NodePtr& node, const LookupKey& key, const NodeValue& value) const {
-    if (!node) {
-      return MakeNode(key, value, nullptr, nullptr);
-    }
-
-    if (Compare()(key, node->key)) {
-      return Balance(MakeNode(node->key, node->value, SetNode(node->left, key, value),
-                              node->right));
-    }
-
-    if (Compare()(node->key, key)) {
-      return Balance(MakeNode(node->key, node->value, node->left,
-                              SetNode(node->right, key, value)));
-    }
-
-    return Balance(MakeNode(node->key, value, node->left, node->right));
+    if constexpr (Mode == WriteMode::kInsert) return std::nullopt;
+    else return MakeNode(node->key, value, node->left, node->right);
   }
 
   static NodePtr FindMin(const NodePtr& node) {
@@ -452,25 +416,6 @@ class ImmutableTree {
     NodePtr successor = FindMin(node->right);
     NodePtr new_right = EraseMin(node->right);
     return Balance(MakeNode(successor->key, successor->value, node->left, std::move(new_right)));
-  }
-
-  static void AppendInOrder(const NodePtr& node, std::vector<std::pair<Key, Value>>* result) {
-    if (!node) {
-      return;
-    }
-    AppendInOrder(node->left, result);
-    result->push_back({node->key, node->value});
-    AppendInOrder(node->right, result);
-  }
-
-  template <typename F>
-  static void ForEachInOrder(const NodePtr& node, F& fn) {
-    if (!node) {
-      return;
-    }
-    ForEachInOrder(node->left, fn);
-    fn(node->key, node->value);
-    ForEachInOrder(node->right, fn);
   }
 
   template <typename F>

@@ -2,6 +2,7 @@
 #define IMMUTABLE_CONTAINER_SHARED_PTR_H_
 
 #include <cstddef>
+#include <utility>
 
 namespace immutable_container {
 
@@ -25,12 +26,12 @@ class SharedPtr {
   ~SharedPtr() { ReleaseCurrent(); }
 
   SharedPtr& operator=(const SharedPtr& other) {
-    if (this == &other) {
+    if (ptr_ == other.ptr_) {
       return *this;
     }
-    Retain(other.ptr_);
-    ReleaseCurrent();
-    ptr_ = other.ptr_;
+    T* next = other.ptr_;
+    Retain(next);
+    Release(std::exchange(ptr_, next));
     return *this;
   }
 
@@ -38,9 +39,8 @@ class SharedPtr {
     if (this == &other) {
       return *this;
     }
-    ReleaseCurrent();
-    ptr_ = other.ptr_;
-    other.ptr_ = nullptr;
+    T* next = std::exchange(other.ptr_, nullptr);
+    Release(std::exchange(ptr_, next));
     return *this;
   }
 
@@ -68,12 +68,13 @@ class SharedPtr {
     }
   }
 
-  void ReleaseCurrent() {
-    if (ptr_ && ptr_->Release()) {
-      delete ptr_;
+  static void Release(T* ptr) noexcept {
+    if (ptr && ptr->Release()) {
+      delete ptr;
     }
-    ptr_ = nullptr;
   }
+
+  void ReleaseCurrent() noexcept { Release(std::exchange(ptr_, nullptr)); }
 
   T* ptr_ = nullptr;
 };

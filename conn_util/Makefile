@@ -34,7 +34,7 @@ $(BUILD_DIR)/%: $(TEST_DIR)/%.cpp $(OBJS) $(HEADERS) Makefile | $(BUILD_DIR)
 
 test: all
 	@for test_bin in $(TEST_BINS); do \
-		./$$test_bin; \
+		./$$test_bin || exit $$?; \
 	done
 
 lint:

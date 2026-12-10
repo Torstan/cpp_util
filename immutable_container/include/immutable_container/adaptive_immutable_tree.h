@@ -314,11 +314,13 @@ class AdaptiveImmutableTree
   template <typename ForwardIt>
   AdaptiveImmutableTree EraseBatch(ForwardIt first, ForwardIt last) const {
     if (first == last) return *this;
-    if (std::next(first) == last) return EraseView(KeyView(*first)).value_or(*this);
+    if (std::next(first) == last) {
+      return Change<Op::kErase>(*first, static_cast<const Value*>(nullptr)).value_or(*this);
+    }
     if (auto* tree = Avl()) {
       auto root = tree->Root();
       for (; first != last && root; ++first) {
-        if (auto erased = tree->EraseNode(root, Tree::ComparableKey(KeyView(*first)))) {
+        if (auto erased = tree->EraseNode(root, Tree::ComparableKey(*first))) {
           root = std::move(*erased);
         }
       }
@@ -331,7 +333,7 @@ class AdaptiveImmutableTree
     std::size_t count = block->Size();
     std::size_t arena = block->ArenaSize();
     for (; first != last; ++first) {
-      const auto [index, found] = block->Locate(KeyView(*first), Compare());
+      const auto [index, found] = block->LocateAs(Tree::ComparableKey(*first), Compare());
       if (found && !removed[index]) {
         removed[index] = true;
         if (--count == 0) return AdaptiveImmutableTree(BlockPtr{}, Compare());
@@ -490,12 +492,17 @@ class AdaptiveImmutableTree
       const auto& lookup = Tree::ComparableKey(key);
       if constexpr (op == Op::kSet) {
         return AdaptiveImmutableTree(
-            Tree(tree->SetNode(tree->Root(), lookup, *value), tree->Compare()));
+            Tree(tree->template WriteNode<Tree::WriteMode::kSet>(tree->Root(), lookup, *value),
+                 tree->Compare()));
       } else {
         auto next_root = [&] {
-          if constexpr (op == Op::kInsert) return tree->InsertNode(tree->Root(), lookup, *value);
-          else if constexpr (op == Op::kUpdate) return tree->UpdateNode(tree->Root(), lookup, *value);
-          else return tree->EraseNode(tree->Root(), lookup);
+          if constexpr (op == Op::kInsert) {
+            return tree->template WriteNode<Tree::WriteMode::kInsert>(tree->Root(), lookup, *value);
+          } else if constexpr (op == Op::kUpdate) {
+            return tree->template WriteNode<Tree::WriteMode::kUpdate>(tree->Root(), lookup, *value);
+          } else {
+            return tree->EraseNode(tree->Root(), lookup);
+          }
         }();
         if (!next_root) return std::nullopt;
         if (!*next_root) return AdaptiveImmutableTree(BlockPtr{}, Compare());
@@ -543,11 +550,13 @@ class AdaptiveImmutableTree
       for (std::size_t i = 0; i < count; ++i) {
         const auto& input = input_at(i);
         if constexpr (op == Op::kInsert) {
-          if (auto inserted = tree->InsertNode(root, Tree::ComparableKey(input), UnitValue{})) {
+          if (auto inserted = tree->template WriteNode<Tree::WriteMode::kInsert>(
+                  root, Tree::ComparableKey(input), UnitValue{})) {
             root = std::move(*inserted);
           }
         } else {
-          root = tree->SetNode(root, Tree::ComparableKey(input.first), input.second);
+          root = tree->template WriteNode<Tree::WriteMode::kSet>(
+              root, Tree::ComparableKey(input.first), input.second);
         }
       }
       return AdaptiveImmutableTree(Tree(std::move(root), tree->Compare()));

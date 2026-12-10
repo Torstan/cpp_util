@@ -80,37 +80,21 @@ class ImtMap {
   bool Contains(const Key& key) const { return tree_.Contains(key); }
 
   std::optional<ImtMap> Insert(const Key& key, const Value& value) const {
-    auto next = tree_.Insert(key, value);
-    if (!next.has_value()) {
-      return std::nullopt;
-    }
-    return ImtMap(std::move(*next));
+    return FromOptionalTree(tree_.Insert(key, value));
   }
 
   std::optional<ImtMap> Update(const Key& key, const Value& value) const {
-    auto next = tree_.Update(key, value);
-    if (!next.has_value()) {
-      return std::nullopt;
-    }
-    return ImtMap(std::move(*next));
+    return FromOptionalTree(tree_.Update(key, value));
   }
 
   std::optional<ImtMap> Erase(const Key& key) const {
-    auto next = tree_.Erase(key);
-    if (!next.has_value()) {
-      return std::nullopt;
-    }
-    return ImtMap(std::move(*next));
+    return FromOptionalTree(tree_.Erase(key));
   }
 
   template <typename Backend = Tree,
             typename = decltype(std::declval<const Backend&>().EraseView(std::string_view{}))>
   std::optional<ImtMap> EraseView(std::string_view key) const {
-    auto next = tree_.EraseView(key);
-    if (!next.has_value()) {
-      return std::nullopt;
-    }
-    return ImtMap(std::move(*next));
+    return FromOptionalTree(tree_.EraseView(key));
   }
 
   template <typename ForwardIt, typename Backend = Tree,
@@ -174,6 +158,10 @@ class ImtMap {
 
  private:
   explicit ImtMap(Tree tree) : tree_(std::move(tree)) {}
+  static std::optional<ImtMap> FromOptionalTree(std::optional<Tree> tree) {
+    if (!tree) return std::nullopt;
+    return ImtMap(std::move(*tree));
+  }
 
   Tree tree_;
 };

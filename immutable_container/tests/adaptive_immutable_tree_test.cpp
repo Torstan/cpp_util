@@ -116,9 +116,21 @@ void LookupUsesOriginalKey() {
   Check(compact.FindView("a\0b") == "full" && promoted.FindView("a\0b") == "full" &&
             avl.FindView("a\0b") == "full", "view lookup honors the binary literal comparator");
   const std::vector<PackedString> erase{binary, "missing"};
+  const std::vector<PackedString> erase_one{binary};
   const auto kept = compact.EraseBatch(erase.begin(), erase.end());
   Check(kept.Size() == 1 && kept.Contains(PackedString("a")),
         "batch erasure compares input as stored keys");
+  const auto kept_one = compact.EraseBatch(erase_one.begin(), erase_one.end());
+  Check(kept_one.Size() == 1 && kept_one.Contains(PackedString("a")),
+        "single-key batch erasure compares input as stored keys");
+  const auto promoted_kept = promoted.EraseBatch(erase.begin(), erase.end());
+  Check(promoted_kept.Size() == 2 && promoted_kept.Contains(PackedString("a")) &&
+            promoted_kept.Contains(PackedString("c")),
+        "promoted batch erasure compares input as stored keys");
+  const auto promoted_kept_one = promoted.EraseBatch(erase_one.begin(), erase_one.end());
+  Check(promoted_kept_one.Size() == 2 && promoted_kept_one.Contains(PackedString("a")) &&
+            promoted_kept_one.Contains(PackedString("c")),
+        "promoted single-key batch erasure compares input as stored keys");
 
   using Scores = Adaptive<double, CompactPolicy<2, 256>, BinaryLiteralLess>;
   const auto scores = Scores{}.Set("a", 1.).Set(binary, 2.);

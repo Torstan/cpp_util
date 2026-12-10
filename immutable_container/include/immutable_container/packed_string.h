@@ -102,33 +102,30 @@ class PackedString {
       std::numeric_limits<std::uint32_t>::max();
 
   union Storage {
-    struct {
+    struct ShortValue {
       char data[kInlineCapacity];
       std::uint8_t size;
       std::uint8_t tag;
     } short_value;
 
-    struct {
+    struct LongValue {
       const char* data;
       std::uint32_t size;
       std::uint8_t reserved[3];
       std::uint8_t tag;
     } long_value;
-
-    std::uint8_t raw[16];
   };
+  static_assert(sizeof(const char*) == 8, "PackedString requires 64-bit pointers");
+  static_assert(offsetof(Storage::ShortValue, tag) == 15 &&
+                    offsetof(Storage::LongValue, tag) == 15,
+                "PackedString tag byte must occupy offset 15");
 
   static PackedString Borrowed(const char* data, std::size_t size) noexcept {
     PackedString result;
-    if (size == 0 || size > kMaxLongSize) {
-      return result;
+    if (size != 0 && size <= kMaxLongSize) {
+      result.storage_.long_value = {data, static_cast<std::uint32_t>(size), {},
+                                    ToTag(Mode::kBorrowed)};
     }
-    result.storage_.long_value.data = data;
-    result.storage_.long_value.size = static_cast<std::uint32_t>(size);
-    result.storage_.long_value.reserved[0] = 0;
-    result.storage_.long_value.reserved[1] = 0;
-    result.storage_.long_value.reserved[2] = 0;
-    result.storage_.long_value.tag = ToTag(Mode::kBorrowed);
     return result;
   }
 
@@ -150,12 +147,7 @@ class PackedString {
 
     char* copy = new char[size];
     std::memcpy(copy, data, size);
-    storage_.long_value.data = copy;
-    storage_.long_value.size = static_cast<std::uint32_t>(size);
-    storage_.long_value.reserved[0] = 0;
-    storage_.long_value.reserved[1] = 0;
-    storage_.long_value.reserved[2] = 0;
-    storage_.long_value.tag = ToTag(Mode::kOwnedLong);
+    storage_.long_value = {copy, static_cast<std::uint32_t>(size), {}, ToTag(Mode::kOwnedLong)};
   }
 
   void Clear() noexcept {
@@ -166,20 +158,11 @@ class PackedString {
   }
 
   void MoveFrom(PackedString* other) noexcept {
-    if (other->IsShort()) {
-      storage_.short_value = other->storage_.short_value;
-    } else {
-      storage_.long_value = other->storage_.long_value;
-    }
-
+    storage_ = other->storage_;
     other->SetShortEmpty();
   }
 
-  void Swap(PackedString* other) noexcept {
-    PackedString temp(std::move(*other));
-    other->MoveFrom(this);
-    MoveFrom(&temp);
-  }
+  void Swap(PackedString* other) noexcept { std::swap(storage_, other->storage_); }
 
   static constexpr std::uint8_t ToTag(Mode mode) noexcept {
     return static_cast<std::uint8_t>(mode);
