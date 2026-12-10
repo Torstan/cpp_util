@@ -91,6 +91,13 @@ class ImtMap {
     return FromOptionalTree(tree_.Erase(key));
   }
 
+  template <typename LookupKey, typename Backend = Tree,
+            typename = decltype(std::declval<const Backend&>().EraseAs(
+                std::declval<const LookupKey&>()))>
+  std::optional<ImtMap> EraseAs(const LookupKey& key) const {
+    return FromOptionalTree(tree_.EraseAs(key));
+  }
+
   template <typename Backend = Tree,
             typename = decltype(std::declval<const Backend&>().EraseView(std::string_view{}))>
   std::optional<ImtMap> EraseView(std::string_view key) const {
@@ -106,6 +113,13 @@ class ImtMap {
 
   ImtMap Set(const Key& key, const Value& value) const {
     return ImtMap(tree_.Set(key, value));
+  }
+
+  template <typename LookupKey, typename NodeValue, typename Backend = Tree,
+            typename = decltype(std::declval<const Backend&>().SetAs(
+                std::declval<const LookupKey&>(), std::declval<NodeValue>()))>
+  ImtMap SetAs(const LookupKey& key, NodeValue&& value) const {
+    return ImtMap(tree_.SetAs(key, std::forward<NodeValue>(value)));
   }
 
   template <typename ViewVal, typename Backend = Tree,
@@ -149,6 +163,11 @@ class ImtMap {
   template <typename F, typename Backend = Tree>
   auto ForEachViewUntil(F&& fn) const -> decltype(std::declval<const Backend&>().ForEachViewUntil(fn)) {
     return tree_.ForEachViewUntil(std::forward<F>(fn));
+  }
+
+  template <typename T = Tree>
+  auto IsCompact() const -> decltype(std::declval<const T&>().IsCompact()) {
+    return tree_.IsCompact();
   }
 
   template <typename T = Tree>
@@ -237,6 +256,11 @@ class ImtMap<Key, PackedString, Comp, RefCountPolicy,
   void ForEachView(F&& fn) const { tree_.ForEachView(std::forward<F>(fn)); }
   template <typename F>
   bool ForEachViewUntil(F&& fn) const { return tree_.ForEachViewUntil(std::forward<F>(fn)); }
+  template <typename T = Tree>
+  auto IsCompact() const -> decltype(std::declval<const T&>().IsCompact()) {
+    return tree_.IsCompact();
+  }
+
   template <typename T = Tree>
   auto DebugStatsForTest() const -> decltype(std::declval<const T&>().DebugStatsForTest()) {
     return tree_.DebugStatsForTest();

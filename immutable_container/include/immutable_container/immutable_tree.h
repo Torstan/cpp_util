@@ -145,8 +145,29 @@ class ImmutableTree {
     return WrapOptional(EraseNode(Root(), key));
   }
 
+  template <typename LookupKey, typename Compare = Comp,
+            typename = typename Compare::is_transparent,
+            std::enable_if_t<
+                std::is_invocable_r_v<bool, const Compare&, const LookupKey&, const Key&> &&
+                std::is_invocable_r_v<bool, const Compare&, const Key&, const LookupKey&>,
+                int> = 0>
+  std::optional<ImmutableTree> EraseAs(const LookupKey& key) const {
+    return WrapOptional(EraseNode(Root(), key));
+  }
+
   ImmutableTree Set(const Key& key, const Value& value) const {
     return ImmutableTree(WriteNode<WriteMode::kSet>(Root(), key, value), Compare());
+  }
+
+  template <typename LookupKey, typename NodeValue, typename Compare = Comp,
+            typename = typename Compare::is_transparent,
+            std::enable_if_t<
+                std::is_invocable_r_v<bool, const Compare&, const LookupKey&, const Key&> &&
+                std::is_invocable_r_v<bool, const Compare&, const Key&, const LookupKey&>,
+                int> = 0>
+  ImmutableTree SetAs(const LookupKey& key, NodeValue&& value) const {
+    return ImmutableTree(
+        WriteNode<WriteMode::kSet>(Root(), key, std::forward<NodeValue>(value)), Compare());
   }
 
   std::vector<std::pair<Key, Value>> ToVector() const {
@@ -337,18 +358,19 @@ class ImmutableTree {
 
   template <WriteMode Mode, typename LookupKey, typename NodeValue>
   auto WriteNode(const NodePtr& node, const LookupKey& key,
-                 const NodeValue& value) const
+                 NodeValue&& value) const
       -> std::conditional_t<Mode == WriteMode::kSet, NodePtr, std::optional<NodePtr>> {
     if (!node) {
       if constexpr (Mode == WriteMode::kUpdate) return std::nullopt;
-      else return MakeNode(key, value, nullptr, nullptr);
+      else return MakeNode(key, std::forward<NodeValue>(value), nullptr, nullptr);
     }
     if (Compare()(key, node->key)) {
       if constexpr (Mode == WriteMode::kSet) {
         return Balance(MakeNode(node->key, node->value,
-                                WriteNode<Mode>(node->left, key, value), node->right));
+                                WriteNode<Mode>(node->left, key, std::forward<NodeValue>(value)),
+                                node->right));
       } else {
-        auto next = WriteNode<Mode>(node->left, key, value);
+        auto next = WriteNode<Mode>(node->left, key, std::forward<NodeValue>(value));
         if (!next) return std::nullopt;
         auto rebuilt = MakeNode(node->key, node->value, std::move(*next), node->right);
         return Mode == WriteMode::kInsert ? Balance(std::move(rebuilt)) : std::move(rebuilt);
@@ -357,16 +379,16 @@ class ImmutableTree {
     if (Compare()(node->key, key)) {
       if constexpr (Mode == WriteMode::kSet) {
         return Balance(MakeNode(node->key, node->value, node->left,
-                                WriteNode<Mode>(node->right, key, value)));
+                                WriteNode<Mode>(node->right, key, std::forward<NodeValue>(value))));
       } else {
-        auto next = WriteNode<Mode>(node->right, key, value);
+        auto next = WriteNode<Mode>(node->right, key, std::forward<NodeValue>(value));
         if (!next) return std::nullopt;
         auto rebuilt = MakeNode(node->key, node->value, node->left, std::move(*next));
         return Mode == WriteMode::kInsert ? Balance(std::move(rebuilt)) : std::move(rebuilt);
       }
     }
     if constexpr (Mode == WriteMode::kInsert) return std::nullopt;
-    else return MakeNode(node->key, value, node->left, node->right);
+    else return MakeNode(node->key, std::forward<NodeValue>(value), node->left, node->right);
   }
 
   static NodePtr FindMin(const NodePtr& node) {

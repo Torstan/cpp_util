@@ -452,6 +452,33 @@ void TestForEachRespectsCustomComparator() {
 
 }  // namespace
 
+void TestTransparentSetAsAndEraseAs() {
+  using PackedString = immutable_container::PackedString;
+  using Tree = immutable_container::ImmutableTree<
+      PackedString, std::string, immutable_container::PackedStringLess>;
+
+  Tree t;
+  std::string payload(64, 'a');
+  t = t.SetAs(std::string_view("long_key_alpha_0001"), std::move(payload));
+  Require(t.Size() == 1, "SetAs inserts via string_view");
+  Require(t.FindAs(std::string_view("long_key_alpha_0001")) != nullptr &&
+              *t.FindAs(std::string_view("long_key_alpha_0001")) == std::string(64, 'a'),
+          "SetAs stores moved value");
+
+  std::string replacement(64, 'b');
+  const Tree updated =
+      t.SetAs(std::string_view("long_key_alpha_0001"), std::move(replacement));
+  RequireEqual(*t.FindAs(std::string_view("long_key_alpha_0001")), std::string(64, 'a'),
+               "SetAs keeps earlier version intact");
+  RequireEqual(*updated.FindAs(std::string_view("long_key_alpha_0001")), std::string(64, 'b'),
+               "SetAs overwrites existing key via string_view");
+
+  Require(!updated.EraseAs(std::string_view("missing_key_000000")).has_value(),
+          "EraseAs returns nullopt for missing key");
+  const auto erased = updated.EraseAs(std::string_view("long_key_alpha_0001"));
+  Require(erased.has_value() && erased->Empty(), "EraseAs removes existing key via string_view");
+}
+
 int main() {
   try {
     TestEmptyTree();
@@ -472,6 +499,7 @@ int main() {
     TestForEachVisitsAllInAscendingOrder();
     TestForEachUntilStopsOnFalseAndReportsCompletion();
     TestForEachRespectsCustomComparator();
+    TestTransparentSetAsAndEraseAs();
     std::cout << "immutable_tree_test passed\n";
     return 0;
   } catch (const std::exception& e) {

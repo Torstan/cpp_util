@@ -156,6 +156,11 @@ class ImtSet {
   }
 
   template <typename T = Tree>
+  auto IsCompact() const -> decltype(std::declval<const T&>().IsCompact()) {
+    return tree_.IsCompact();
+  }
+
+  template <typename T = Tree>
   auto DebugStatsForTest() const -> decltype(std::declval<const T&>().DebugStatsForTest()) {
     return tree_.DebugStatsForTest();
   }

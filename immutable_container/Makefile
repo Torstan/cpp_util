@@ -47,6 +47,7 @@ $(BUILD_DIR)/%: $(TEST_DIR)/%.cpp $(HEADERS) Makefile | $(BUILD_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< -o $@
 
 $(BUILD_DIR)/adaptive_immutable_tree_test: CXXFLAGS += -pthread
+$(BUILD_DIR)/immutable_hash_trie_test: CXXFLAGS += -pthread
 
 $(BUILD_DIR)/bench_%: $(BENCH_DIR)/%.cpp $(HEADERS) Makefile | $(BUILD_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< -o $@

@@ -11,3 +11,11 @@ Both representations use the caller's comparator. A lookup uses the original que
 Batch input views borrow caller storage for the duration of the call. The new version owns the bytes it retains. Equivalent map keys keep the first key and last assigned value, and equivalent set members occur once. Earlier versions keep their original contents.
 
 [Adaptive tree](immutable_container/include/immutable_container/adaptive_immutable_tree.h) · [Container contract tests](immutable_container/tests/adaptive_immutable_tree_test.cpp)
+
+## D002 Persistent chunked Hash-Trie for large string collections
+
+Accepted on 2026-12-10 for `AdaptiveImmutableHash` (`PackedString` keys with `PackedString`, `UnitValue`, or `double` values). Versions within the compact limit (default 128 entries, 4096 bytes) keep the single sorted `CompactBlock` from D001. Promoted versions use an immutable bitmap-compressed radix Hash-Trie (default 8-way / 3-bit branching) whose leaves pack up to 32 entries or 2048 bytes contiguously with 32-bit offsets.
+
+Compared to single-entry AVL path copying, chunked Hash-Trie reduces 10K collection depth from ~14 to 3–4, eliminates per-ancestor `PackedString` deep copies during path copying, and halves heap footprint (~45 B/entry vs ~95 B/entry on 16B/16B hashes). Iteration order for promoted versions is hash order rather than lexicographical order; callers needing canonical order sort on the cold path. Batch writes and bulk `FromEntryViews` partition by hash slot per level to avoid per-item root copying, oversized entries isolate into 1-entry leaves, and 64-bit hash collisions degrade to a sorted leaf at `shift > 60`.
+
+[Adaptive Hash-Trie](immutable_container/include/immutable_container/immutable_hash_trie.h) · [Hash-Trie contract tests](immutable_container/tests/immutable_hash_trie_test.cpp)
