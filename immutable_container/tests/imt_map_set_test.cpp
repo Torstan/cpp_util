@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <optional>
@@ -6,6 +7,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -36,6 +38,10 @@ immutable_container::PackedString Pms(std::string_view text) {
 
 template <typename Map>
 void RequirePackedMapBehavior(const std::string& label) {
+  using String = immutable_container::PackedString;
+  static_assert(std::is_same_v<decltype(&Map::Find), const String* (Map::*)(const String&) const>);
+  static_assert(std::is_same_v<decltype(&Map::Set), Map (Map::*)(const String&, const String&) const>);
+  static_assert(std::is_same_v<decltype(&Map::Size), std::size_t (Map::*)() const>);
   Map map;
   const auto one = map.Insert(Pms("k2"), Pms("v2"));
   Require(one.has_value(), label + " inserts k2");
@@ -393,6 +399,9 @@ void TestPackedMapAndSetFindBinaryKeysThroughViews() {
   using Map = immutable_container::ImtMap<PackedString, PackedString, PackedStringLess>;
   using Set = immutable_container::ImtSet<PackedString, PackedStringLess>;
 
+  const PackedStringLess less;
+  Require(less("a", std::string_view("b")) && less(std::string_view("a"), "b"),
+          "transparent comparisons accept literals on either side");
   const std::string prefix(32, 'a');
   const std::string with_nul = prefix + '\0';
   const std::string with_high_byte = prefix + '\xff';
@@ -402,6 +411,14 @@ void TestPackedMapAndSetFindBinaryKeysThroughViews() {
                        .Set(Pms(prefix), Pms("prefix"))
                        .Set(Pms(with_nul), Pms("nul"));
   const auto updated = map.Set(Pms(with_nul), Pms("updated"));
+  const auto find = std::mem_fn(&Map::Find);
+  Require(find(map, Pms(prefix))->View() == "prefix",
+          "existing callers can take the address of Find");
+  Require(map.FindView(with_nul) == "nul" && !map.FindView("absent"),
+          "AVL field views accept binary strings and literals");
+  using TextKeys = immutable_container::ImtMap<std::string, PackedString>;
+  Require(TextKeys{}.Set("key", "value").FindView("key") == "value",
+          "field views preserve the key comparator of a default map");
   const auto* prefix_value = map.FindAs(std::string_view(prefix));
   const auto* old_value = map.FindAs(std::string_view(with_nul));
   const auto* new_value = updated.FindAs(std::string_view(with_nul));

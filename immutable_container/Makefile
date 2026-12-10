@@ -46,6 +46,8 @@ $(REPORT_DIR):
 $(BUILD_DIR)/%: $(TEST_DIR)/%.cpp $(HEADERS) Makefile | $(BUILD_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< -o $@
 
+$(BUILD_DIR)/adaptive_immutable_tree_test: CXXFLAGS += -pthread
+
 $(BUILD_DIR)/bench_%: $(BENCH_DIR)/%.cpp $(HEADERS) Makefile | $(BUILD_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< -o $@
 
@@ -129,7 +131,7 @@ string-report: $(STRING_REPORT_HTML)
 
 test: all
 	@for test_bin in $(TEST_BINS); do \
-		./$$test_bin; \
+		./$$test_bin || exit $$?; \
 	done
 
 bench: $(BENCH_BINS)

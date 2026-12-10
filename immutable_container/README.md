@@ -24,6 +24,12 @@ Supported operations:
 `Find(key)` returns a pointer into immutable node storage. The pointer is valid
 while a container version sharing that node remains alive.
 
+The optional `AdaptiveImmutableTree` backend packs small string collections into
+one allocation and promotes larger versions to an AVL. For packed string
+values, use `FindView(key)` and retain the version while reading its result.
+The comparator determines which key matches in either representation.
+[Storage and borrowing contract](../DECISIONS.md#d001-adaptive-storage-for-immutable-string-collections)
+
 ## ImtSet
 
 `immutable_container::ImtSet<Key, Comp, RefCountPolicy>` is the primary

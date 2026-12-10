@@ -8,6 +8,8 @@
 #include <limits>
 #include <optional>
 #include <stdexcept>
+#include <string_view>
+#include <tuple>
 #include <type_traits>
 #ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
 #include <unordered_set>
@@ -19,6 +21,12 @@
 #include "immutable_container/shared_ptr.h"
 
 namespace immutable_container {
+
+namespace detail {
+// C++17 tuple storage applies empty-base optimization to an empty comparator.
+template <typename T, typename Comp>
+using CompressedPair = std::tuple<T, Comp>;
+}  // namespace detail
 
 template <typename Key, typename Value, typename Comp = std::less<Key>,
           typename RefCountPolicy = NonAtomicRefCount>
@@ -70,15 +78,16 @@ class ImmutableTree {
   static ImmutableTree FromSortedUniqueEntries(std::vector<Entry> entries,
                                                Comp comp = Comp{}) {
     ValidateSortedUniqueEntries(entries, comp);
-    NodePtr root = BuildBalancedFromSorted(&entries, 0, entries.size());
+    auto take = [&](std::size_t i) -> Entry&& { return std::move(entries[i]); };
+    NodePtr root = BuildBalancedFromSorted(take, 0, entries.size());
     return ImmutableTree(std::move(root), std::move(comp));
   }
 
-  bool Empty() const { return root_ == nullptr; }
+  bool Empty() const { return Root() == nullptr; }
 
-  std::size_t Size() const { return Size(root_); }
+  std::size_t Size() const { return Size(Root()); }
 
-  int Height() const { return Height(root_); }
+  int Height() const { return Height(Root()); }
 
   // Keep this tree version alive while using the returned pointer.
   const Value* Find(const Key& key) const { return FindValue(key); }
@@ -93,40 +102,53 @@ class ImmutableTree {
     return FindValue(key);
   }
 
+  template <typename LookupKey, typename V = Value>
+  auto FindView(const LookupKey& key) const
+      -> std::optional<decltype(std::declval<const V&>().View())> {
+    const auto* value = FindValue(ComparableKey(key));
+    if (value) return value->View();
+    return std::nullopt;
+  }
+
+  template <typename LookupKey>
+  auto ContainsAs(const LookupKey& key) const -> decltype(FindAs(key) != nullptr) {
+    return FindAs(key) != nullptr;
+  }
+
   bool Contains(const Key& key) const { return Find(key) != nullptr; }
 
   std::optional<ImmutableTree> Insert(const Key& key, const Value& value) const {
-    auto new_root = InsertNode(root_, key, value);
+    auto new_root = InsertNode(Root(), key, value);
     if (!new_root.has_value()) {
       return std::nullopt;
     }
-    return ImmutableTree(*new_root, comp_);
+    return ImmutableTree(*new_root, Compare());
   }
 
   std::optional<ImmutableTree> Update(const Key& key, const Value& value) const {
-    auto new_root = UpdateNode(root_, key, value);
+    auto new_root = UpdateNode(Root(), key, value);
     if (!new_root.has_value()) {
       return std::nullopt;
     }
-    return ImmutableTree(*new_root, comp_);
+    return ImmutableTree(*new_root, Compare());
   }
 
   std::optional<ImmutableTree> Erase(const Key& key) const {
-    auto new_root = EraseNode(root_, key);
+    auto new_root = EraseNode(Root(), key);
     if (!new_root.has_value()) {
       return std::nullopt;
     }
-    return ImmutableTree(*new_root, comp_);
+    return ImmutableTree(*new_root, Compare());
   }
 
   ImmutableTree Set(const Key& key, const Value& value) const {
-    return ImmutableTree(SetNode(root_, key, value), comp_);
+    return ImmutableTree(SetNode(Root(), key, value), Compare());
   }
 
   std::vector<std::pair<Key, Value>> ToVector() const {
     std::vector<std::pair<Key, Value>> result;
     result.reserve(Size());
-    AppendInOrder(root_, &result);
+    AppendInOrder(Root(), &result);
     return result;
   }
 
@@ -135,25 +157,25 @@ class ImmutableTree {
   // caller's responsibility. fn is invoked as fn(const Key&, const Value&).
   template <typename F>
   void ForEach(F&& fn) const {
-    ForEachInOrder(root_, fn);
+    ForEachInOrder(Root(), fn);
   }
 
   // Like ForEach, but fn returns bool: false short-circuits the walk.
   // Returns true iff the walk completed without being stopped.
   template <typename F>
   bool ForEachUntil(F&& fn) const {
-    return ForEachInOrderUntil(root_, fn);
+    return ForEachInOrderUntil(Root(), fn);
   }
 
 #ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
   long DebugRootUseCountForTest() const {
-    return root_ ? static_cast<long>(root_->Load()) : 0;
+    return Root() ? static_cast<long>(Root()->Load()) : 0;
   }
 
   std::size_t DebugSharedNodeCountForTest(const ImmutableTree& other) const {
     std::unordered_set<const Node*> other_nodes;
-    CollectNodeAddresses(other.root_, &other_nodes);
-    return CountSharedNodes(root_, other_nodes);
+    CollectNodeAddresses(other.Root(), &other_nodes);
+    return CountSharedNodes(Root(), other_nodes);
   }
 
   static std::size_t DebugLiveNodeCountForTest() { return Node::LiveNodeCountForTest(); }
@@ -170,22 +192,43 @@ class ImmutableTree {
 #endif
 
  private:
-  ImmutableTree(NodePtr root, Comp comp) : root_(std::move(root)), comp_(std::move(comp)) {}
+  ImmutableTree(NodePtr root, Comp comp) : state_(std::move(root), std::move(comp)) {}
+
+  template <typename, typename, typename, typename, typename>
+  friend class AdaptiveImmutableTree;
+
+  const NodePtr& Root() const { return std::get<0>(state_); }
+  const Comp& Compare() const { return std::get<1>(state_); }
 
   static int Height(const NodePtr& node) { return node ? node->height : 0; }
 
   static std::size_t Size(const NodePtr& node) { return node ? node->size : 0; }
 
-  bool Less(const Key& lhs, const Key& rhs) const { return comp_(lhs, rhs); }
+  bool Less(const Key& lhs, const Key& rhs) const { return Compare()(lhs, rhs); }
+
+  // Keep heterogeneous comparator overloads, including ones for character arrays.
+  template <typename Lookup>
+  static decltype(auto) ComparableKey(const Lookup& key) {
+    if constexpr (std::is_invocable_r_v<bool, const Comp&, const Lookup&, const Key&> &&
+                  std::is_invocable_r_v<bool, const Comp&, const Key&, const Lookup&>) {
+      return (key);
+    } else if constexpr (std::is_convertible_v<const Lookup&, std::string_view> &&
+                         std::is_invocable_r_v<bool, const Comp&, std::string_view, const Key&> &&
+                         std::is_invocable_r_v<bool, const Comp&, const Key&, std::string_view>) {
+      return std::string_view(key);
+    } else {
+      return Key(key);
+    }
+  }
 
   template <typename LookupKey>
   const Value* FindValue(const LookupKey& key) const {
-    // root_ owns the path for the duration of the lookup.
-    const Node* node = root_.get();
+    // Root() owns the path for the duration of the lookup.
+    const Node* node = Root().get();
     while (node) {
-      if (comp_(key, node->key)) {
+      if (Compare()(key, node->key)) {
         node = node->left.get();
-      } else if (comp_(node->key, key)) {
+      } else if (Compare()(node->key, key)) {
         node = node->right.get();
       } else {
         return &node->value;
@@ -420,16 +463,17 @@ class ImmutableTree {
     return ForEachInOrderUntil(node->right, fn);
   }
 
-  static NodePtr BuildBalancedFromSorted(std::vector<Entry>* entries,
+  template <typename EntryAt>
+  static NodePtr BuildBalancedFromSorted(EntryAt& entry_at,
                                          std::size_t begin, std::size_t end) {
     if (begin == end) {
       return nullptr;
     }
 
     const std::size_t middle = begin + (end - begin) / 2;
-    NodePtr left = BuildBalancedFromSorted(entries, begin, middle);
-    NodePtr right = BuildBalancedFromSorted(entries, middle + 1, end);
-    Entry& entry = (*entries)[middle];
+    NodePtr left = BuildBalancedFromSorted(entry_at, begin, middle);
+    NodePtr right = BuildBalancedFromSorted(entry_at, middle + 1, end);
+    auto&& entry = entry_at(middle);
     return MakeNode(std::move(entry.first), std::move(entry.second),
                     std::move(left), std::move(right));
   }
@@ -456,8 +500,7 @@ class ImmutableTree {
   }
 #endif
 
-  NodePtr root_;
-  Comp comp_{};
+  detail::CompressedPair<NodePtr, Comp> state_;
 };
 
 }  // namespace immutable_container

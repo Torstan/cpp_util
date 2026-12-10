@@ -15,6 +15,9 @@ namespace immutable_container {
 template <typename Key, typename Value, std::size_t TargetBytes>
 class ZipList;
 
+template <typename Key, typename Value, typename RefCountPolicy, typename Offset>
+class CompactBlock;
+
 class PackedString {
  public:
   PackedString() noexcept { SetShortEmpty(); }
@@ -89,6 +92,8 @@ class PackedString {
  private:
   template <typename Key, typename Value, std::size_t TargetBytes>
   friend class ZipList;
+  template <typename Key, typename Value, typename RefCountPolicy, typename Offset>
+  friend class CompactBlock;
 
   enum class Mode : std::uint8_t { kShort = 0, kOwnedLong = 1, kBorrowed = 2 };
 
@@ -202,16 +207,20 @@ static_assert(sizeof(PackedString) == 16, "PackedString must be 16 bytes");
 struct PackedStringLess {
   using is_transparent = void;
 
-  bool operator()(const PackedString& left, const PackedString& right) const noexcept {
+  static bool LessViews(std::string_view left, std::string_view right) noexcept {
     return left < right;
   }
 
+  bool operator()(const PackedString& left, const PackedString& right) const noexcept {
+    return LessViews(left.View(), right.View());
+  }
+
   bool operator()(std::string_view left, const PackedString& right) const noexcept {
-    return left < right.View();
+    return LessViews(left, right.View());
   }
 
   bool operator()(const PackedString& left, std::string_view right) const noexcept {
-    return left.View() < right;
+    return LessViews(left.View(), right);
   }
 };
 

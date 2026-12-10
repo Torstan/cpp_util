@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <functional>
 #include <optional>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -15,12 +16,33 @@ namespace immutable_container {
 
 struct NonAtomicRefCount;
 
+namespace detail {
+template <typename F>
+struct SetEntryViewAt {
+  F& key_at;
+  auto operator()(std::size_t i) const { return std::make_pair(key_at(i), UnitValue{}); }
+};
+
+template <typename F>
+struct SetViewVisitor {
+  F& fn;
+  decltype(auto) operator()(std::string_view key, UnitValue) const { return fn(key); }
+};
+}  // namespace detail
+
 template <typename Key, typename Comp = std::less<Key>,
           typename RefCountPolicy = NonAtomicRefCount,
           typename Tree = ImmutableTree<Key, UnitValue, Comp, RefCountPolicy>>
 class ImtSet {
  public:
   ImtSet() = default;
+
+  template <typename KeyAt, typename Backend = Tree,
+            typename = decltype(Backend::FromEntryViews(
+                std::size_t{}, std::declval<detail::SetEntryViewAt<KeyAt>>()))>
+  static ImtSet FromKeyViews(std::size_t count, KeyAt key_at) {
+    return ImtSet(Tree::FromEntryViews(count, detail::SetEntryViewAt<KeyAt>{key_at}));
+  }
 
   static ImtSet FromKeys(std::vector<Key> keys) {
     Comp comp{};
@@ -71,6 +93,27 @@ class ImtSet {
     return ImtSet(*next);
   }
 
+  template <typename ForwardIt, typename Backend = Tree,
+            typename = decltype(std::declval<const Backend&>().EraseBatch(
+                std::declval<ForwardIt>(), std::declval<ForwardIt>()))>
+  ImtSet EraseBatch(ForwardIt first, ForwardIt last) const {
+    return ImtSet(tree_.EraseBatch(first, last));
+  }
+
+  template <typename Backend = Tree,
+            typename = decltype(std::declval<const Backend&>().InsertBatch(
+                std::declval<const std::vector<Key>&>()))>
+  ImtSet InsertBatch(const std::vector<Key>& members) const {
+    return ImtSet(tree_.InsertBatch(members));
+  }
+
+  template <typename KeyAt, typename Backend = Tree,
+            typename = decltype(std::declval<const Backend&>().InsertBatchViews(
+                std::size_t{}, std::declval<KeyAt>()))>
+  ImtSet InsertBatchViews(std::size_t count, KeyAt key_at) const {
+    return ImtSet(tree_.InsertBatchViews(count, std::move(key_at)));
+  }
+
   ImtSet Add(const Key& key) const {
     auto inserted = Insert(key);
     if (inserted.has_value()) {
@@ -99,6 +142,18 @@ class ImtSet {
   bool ForEachUntil(F&& fn) const {
     return tree_.ForEachUntil(
         [&fn](const Key& key, const UnitValue&) { return fn(key); });
+  }
+
+  template <typename F, typename Backend = Tree>
+  auto ForEachView(F&& fn) const
+      -> decltype(std::declval<const Backend&>().ForEachView(detail::SetViewVisitor<F>{fn})) {
+    return tree_.ForEachView(detail::SetViewVisitor<F>{fn});
+  }
+
+  template <typename F, typename Backend = Tree>
+  auto ForEachViewUntil(F&& fn) const
+      -> decltype(std::declval<const Backend&>().ForEachViewUntil(detail::SetViewVisitor<F>{fn})) {
+    return tree_.ForEachViewUntil(detail::SetViewVisitor<F>{fn});
   }
 
   template <typename T = Tree>
