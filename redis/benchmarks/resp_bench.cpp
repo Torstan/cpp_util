@@ -39,8 +39,8 @@ long long TimeMicros(Func func) {
 void PrintResult(const char* name, std::size_t iterations, long long micros) {
   const double seconds = static_cast<double>(micros) / 1000000.0;
   const double ops_per_sec = seconds == 0.0 ? 0.0 : iterations / seconds;
-  std::cout << "case,name=" << name << ",iterations=" << iterations
-            << ",micros=" << micros << ",ops_per_sec=" << ops_per_sec << "\n";
+  std::cout << "case,name=" << name << ",iterations=" << iterations << ",micros=" << micros
+            << ",ops_per_sec=" << ops_per_sec << "\n";
 }
 
 void ExpectOk(const redis::RespResult& result, const char* name, std::size_t size) {
@@ -61,8 +61,8 @@ void RunPackCommandSet(std::size_t iterations, std::string* output) {
   PrintResult("pack_command_set", iterations, micros);
 }
 
-void RunUnpackCommandSet(std::size_t iterations, std::string* output,
-                         redis::RespValue* scratch, std::size_t scratch_size) {
+void RunUnpackCommandSet(std::size_t iterations, std::string* output, redis::RespValue* scratch,
+                         std::size_t scratch_size) {
   output->clear();
   redis::PackCommand({"SET", "resp:bench:key", "resp:bench:value"}, output);
 

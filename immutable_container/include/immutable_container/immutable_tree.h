@@ -2,8 +2,8 @@
 #define IMMUTABLE_CONTAINER_IMMUTABLE_TREE_H_
 
 #include <algorithm>
-#include <cstdint>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <limits>
 #include <optional>
@@ -58,8 +58,8 @@ class ImmutableTree {
     std::uint16_t height;
 
     template <typename NodeKey, typename NodeValue>
-    Node(NodeKey&& node_key, NodeValue&& node_value, NodePtr node_left,
-         NodePtr node_right, std::uint32_t node_size, std::uint16_t node_height)
+    Node(NodeKey&& node_key, NodeValue&& node_value, NodePtr node_left, NodePtr node_right,
+         std::uint32_t node_size, std::uint16_t node_height)
         : key(std::forward<NodeKey>(node_key)),
           value(std::forward<NodeValue>(node_value)),
           left(std::move(node_left)),
@@ -91,8 +91,7 @@ class ImmutableTree {
 
   ImmutableTree() = default;
 
-  static ImmutableTree FromSortedUniqueEntries(std::vector<Entry> entries,
-                                               Comp comp = Comp{}) {
+  static ImmutableTree FromSortedUniqueEntries(std::vector<Entry> entries, Comp comp = Comp{}) {
     ValidateSortedUniqueEntries(entries, comp);
     auto take = [&](std::size_t i) -> Entry&& { return std::move(entries[i]); };
     NodePtr root = BuildBalancedFromSorted(take, 0, entries.size());
@@ -112,7 +111,7 @@ class ImmutableTree {
             typename = typename Compare::is_transparent,
             std::enable_if_t<
                 std::is_invocable_r_v<bool, const Compare&, const LookupKey&, const Key&> &&
-                std::is_invocable_r_v<bool, const Compare&, const Key&, const LookupKey&>,
+                    std::is_invocable_r_v<bool, const Compare&, const Key&, const LookupKey&>,
                 int> = 0>
   const Value* FindAs(const LookupKey& key) const {
     return FindValue(key);
@@ -149,7 +148,7 @@ class ImmutableTree {
             typename = typename Compare::is_transparent,
             std::enable_if_t<
                 std::is_invocable_r_v<bool, const Compare&, const LookupKey&, const Key&> &&
-                std::is_invocable_r_v<bool, const Compare&, const Key&, const LookupKey&>,
+                    std::is_invocable_r_v<bool, const Compare&, const Key&, const LookupKey&>,
                 int> = 0>
   std::optional<ImmutableTree> EraseAs(const LookupKey& key) const {
     return WrapOptional(EraseNode(Root(), key));
@@ -163,19 +162,17 @@ class ImmutableTree {
             typename = typename Compare::is_transparent,
             std::enable_if_t<
                 std::is_invocable_r_v<bool, const Compare&, const LookupKey&, const Key&> &&
-                std::is_invocable_r_v<bool, const Compare&, const Key&, const LookupKey&>,
+                    std::is_invocable_r_v<bool, const Compare&, const Key&, const LookupKey&>,
                 int> = 0>
   ImmutableTree SetAs(const LookupKey& key, NodeValue&& value) const {
-    return ImmutableTree(
-        WriteNode<WriteMode::kSet>(Root(), key, std::forward<NodeValue>(value)), Compare());
+    return ImmutableTree(WriteNode<WriteMode::kSet>(Root(), key, std::forward<NodeValue>(value)),
+                         Compare());
   }
 
   std::vector<std::pair<Key, Value>> ToVector() const {
     std::vector<std::pair<Key, Value>> result;
     result.reserve(Size());
-    ForEach([&result](const Key& key, const Value& value) {
-      result.emplace_back(key, value);
-    });
+    ForEach([&result](const Key& key, const Value& value) { result.emplace_back(key, value); });
     return result;
   }
 
@@ -198,9 +195,7 @@ class ImmutableTree {
   }
 
 #ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
-  long DebugRootUseCountForTest() const {
-    return Root() ? static_cast<long>(Root()->Load()) : 0;
-  }
+  long DebugRootUseCountForTest() const { return Root() ? static_cast<long>(Root()->Load()) : 0; }
 
   std::size_t DebugSharedNodeCountForTest(const ImmutableTree& other) const {
     std::unordered_set<const Node*> other_nodes;
@@ -230,7 +225,7 @@ class ImmutableTree {
   const NodePtr& Root() const { return std::get<0>(state_); }
   const Comp& Compare() const { return std::get<1>(state_); }
 
-  enum class WriteMode { kInsert, kUpdate, kSet };
+  enum class WriteMode : std::uint8_t { kInsert, kUpdate, kSet };
 
   std::optional<ImmutableTree> WrapOptional(std::optional<NodePtr> root) const {
     if (!root) return std::nullopt;
@@ -245,19 +240,21 @@ class ImmutableTree {
   // Normalize pointer C strings before generic overloads so nullptr stays safe.
   template <typename Lookup>
   static decltype(auto) ComparableKey(const Lookup& key) {
-    constexpr bool is_c_string_ptr =
-        std::is_same_v<Lookup, char*> || std::is_same_v<Lookup, const char*> ||
-        std::is_null_pointer_v<Lookup>;
+    constexpr bool is_c_string_ptr = std::is_same_v<Lookup, char*> ||
+                                     std::is_same_v<Lookup, const char*> ||
+                                     std::is_null_pointer_v<Lookup>;
     constexpr bool accepts_view =
         std::is_invocable_r_v<bool, const Comp&, std::string_view, const Key&> &&
         std::is_invocable_r_v<bool, const Comp&, const Key&, std::string_view>;
-    if constexpr (is_c_string_ptr && accepts_view) {
+    constexpr bool accepts_lookup =
+        std::is_invocable_r_v<bool, const Comp&, const Lookup&, const Key&> &&
+        std::is_invocable_r_v<bool, const Comp&, const Key&, const Lookup&>;
+    if constexpr (accepts_view &&
+                  (is_c_string_ptr ||
+                   (!accepts_lookup && std::is_convertible_v<const Lookup&, std::string_view>))) {
       return detail::StringLookupView(key);
-    } else if constexpr (std::is_invocable_r_v<bool, const Comp&, const Lookup&, const Key&> &&
-                         std::is_invocable_r_v<bool, const Comp&, const Key&, const Lookup&>) {
+    } else if constexpr (accepts_lookup) {
       return (key);
-    } else if constexpr (std::is_convertible_v<const Lookup&, std::string_view> && accepts_view) {
-      return detail::StringLookupView(key);
     } else {
       return Key(key);
     }
@@ -279,21 +276,18 @@ class ImmutableTree {
     return nullptr;
   }
 
-  static void ValidateSortedUniqueEntries(const std::vector<Entry>& entries,
-                                          const Comp& comp) {
+  static void ValidateSortedUniqueEntries(const std::vector<Entry>& entries, const Comp& comp) {
     for (std::size_t index = 1; index < entries.size(); ++index) {
       const Key& previous = entries[index - 1].first;
       const Key& current = entries[index].first;
       if (!comp(previous, current)) {
-        throw std::invalid_argument(
-            "ImmutableTree entries must be sorted and unique");
+        throw std::invalid_argument("ImmutableTree entries must be sorted and unique");
       }
     }
   }
 
   template <typename NodeKey, typename NodeValue>
-  static NodePtr MakeNode(NodeKey&& key, NodeValue&& value, NodePtr left,
-                          NodePtr right) {
+  static NodePtr MakeNode(NodeKey&& key, NodeValue&& value, NodePtr left, NodePtr right) {
     const int height = 1 + std::max(Height(left), Height(right));
     if (height > static_cast<int>(std::numeric_limits<std::uint16_t>::max())) {
       throw std::length_error("ImmutableTree node height exceeds uint16_t max");
@@ -307,10 +301,9 @@ class ImmutableTree {
     }
 
     const std::size_t size = 1 + left_size + right_size;
-    return NodePtr::Adopt(new Node(std::forward<NodeKey>(key),
-                                   std::forward<NodeValue>(value), std::move(left),
-                                   std::move(right), static_cast<std::uint32_t>(size),
-                                   static_cast<std::uint16_t>(height)));
+    return NodePtr::Adopt(new Node(
+        std::forward<NodeKey>(key), std::forward<NodeValue>(value), std::move(left),
+        std::move(right), static_cast<std::uint32_t>(size), static_cast<std::uint16_t>(height)));
   }
 
   static int BalanceFactor(const NodePtr& node) {
@@ -355,20 +348,23 @@ class ImmutableTree {
   }
 
   template <WriteMode Mode, typename LookupKey, typename NodeValue>
-  auto WriteNode(const NodePtr& node, const LookupKey& key,
-                 NodeValue&& value) const
+  auto WriteNode(const NodePtr& node, const LookupKey& key, NodeValue&& value) const
       -> std::conditional_t<Mode == WriteMode::kSet, NodePtr, std::optional<NodePtr>> {
     if (!node) {
-      if constexpr (Mode == WriteMode::kUpdate) return std::nullopt;
-      else return MakeNode(key, std::forward<NodeValue>(value), nullptr, nullptr);
+      if constexpr (Mode == WriteMode::kUpdate)
+        return std::nullopt;
+      else
+        return MakeNode(key, std::forward<NodeValue>(value), nullptr, nullptr);
     }
     auto descend = [&](bool go_left) {
       const NodePtr& branch = go_left ? node->left : node->right;
-      auto make = [&](NodePtr child) {
-        auto rebuilt = MakeNode(node->key, node->value,
-                                go_left ? std::move(child) : node->left,
-                                go_left ? node->right : std::move(child));
+      auto make = [&](NodePtr&& child) {
+        NodePtr rebuilt = go_left ? MakeNode(node->key, node->value, std::move(child), node->right)
+                                  : MakeNode(node->key, node->value, node->left, std::move(child));
+        // Intrusive SharedPtr owns rebuilt node.
+        // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks)
         return Mode == WriteMode::kUpdate ? std::move(rebuilt) : Balance(std::move(rebuilt));
+        // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks)
       };
       if constexpr (Mode == WriteMode::kSet) {
         return make(WriteNode<Mode>(branch, key, std::forward<NodeValue>(value)));
@@ -377,10 +373,14 @@ class ImmutableTree {
         return next ? std::optional<NodePtr>(make(std::move(*next))) : std::nullopt;
       }
     };
+    // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks) -- intrusive SharedPtr owns node
     if (Compare()(key, node->key)) return descend(true);
+    // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks) -- intrusive SharedPtr owns node
     if (Compare()(node->key, key)) return descend(false);
-    if constexpr (Mode == WriteMode::kInsert) return std::nullopt;
-    else return MakeNode(node->key, std::forward<NodeValue>(value), node->left, node->right);
+    if constexpr (Mode == WriteMode::kInsert)
+      return std::nullopt;
+    else
+      return MakeNode(node->key, std::forward<NodeValue>(value), node->left, node->right);
   }
 
   static const Node* FindMin(const NodePtr& node) noexcept {
@@ -447,8 +447,7 @@ class ImmutableTree {
   }
 
   template <typename EntryAt>
-  static NodePtr BuildBalancedFromSorted(EntryAt& entry_at,
-                                         std::size_t begin, std::size_t end) {
+  static NodePtr BuildBalancedFromSorted(EntryAt& entry_at, std::size_t begin, std::size_t end) {
     if (begin == end) {
       return nullptr;
     }
@@ -457,8 +456,8 @@ class ImmutableTree {
     NodePtr left = BuildBalancedFromSorted(entry_at, begin, middle);
     NodePtr right = BuildBalancedFromSorted(entry_at, middle + 1, end);
     auto&& entry = entry_at(middle);
-    return MakeNode(std::move(entry.first), std::move(entry.second),
-                    std::move(left), std::move(right));
+    return MakeNode(std::move(entry.first), std::move(entry.second), std::move(left),
+                    std::move(right));
   }
 
 #ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
@@ -472,8 +471,8 @@ class ImmutableTree {
     CollectNodeAddresses(node->right, addresses);
   }
 
-  static std::size_t CountSharedNodes(
-      const NodePtr& node, const std::unordered_set<const Node*>& other_nodes) {
+  static std::size_t CountSharedNodes(const NodePtr& node,
+                                      const std::unordered_set<const Node*>& other_nodes) {
     if (!node) {
       return 0;
     }

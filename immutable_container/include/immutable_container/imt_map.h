@@ -40,8 +40,6 @@ class ImtMapCore {
  public:
   using Entry = std::pair<Key, Value>;
 
-  ImtMapCore() = default;
-
   template <typename EntryAt, typename Backend = Tree,
             typename = decltype(Backend::FromEntryViews(std::size_t{}, std::declval<EntryAt>()))>
   static Derived FromEntryViews(std::size_t count, EntryAt entry_at) {
@@ -80,12 +78,10 @@ class ImtMapCore {
   std::optional<Derived> Update(const Key& key, const Value& value) const {
     return FromOptionalTree(tree_.Update(key, value));
   }
-  std::optional<Derived> Erase(const Key& key) const {
-    return FromOptionalTree(tree_.Erase(key));
-  }
-  template <typename LookupKey, typename Backend = Tree,
-            typename = decltype(std::declval<const Backend&>().EraseAs(
-                std::declval<const LookupKey&>()))>
+  std::optional<Derived> Erase(const Key& key) const { return FromOptionalTree(tree_.Erase(key)); }
+  template <
+      typename LookupKey, typename Backend = Tree,
+      typename = decltype(std::declval<const Backend&>().EraseAs(std::declval<const LookupKey&>()))>
   std::optional<Derived> EraseAs(const LookupKey& key) const {
     return FromOptionalTree(tree_.EraseAs(key));
   }
@@ -101,9 +97,7 @@ class ImtMapCore {
     return Derived(tree_.EraseBatch(first, last));
   }
 
-  Derived Set(const Key& key, const Value& value) const {
-    return Derived(tree_.Set(key, value));
-  }
+  Derived Set(const Key& key, const Value& value) const { return Derived(tree_.Set(key, value)); }
   template <typename LookupKey, typename NodeValue, typename Backend = Tree,
             typename = decltype(std::declval<const Backend&>().SetAs(
                 std::declval<const LookupKey&>(), std::declval<NodeValue>()))>
@@ -116,9 +110,8 @@ class ImtMapCore {
   Derived SetView(std::string_view key, const ViewVal& value) const {
     return Derived(tree_.SetView(key, value));
   }
-  template <typename Backend = Tree,
-            typename = decltype(std::declval<const Backend&>().SetBatch(
-                std::declval<const std::vector<Entry>&>()))>
+  template <typename Backend = Tree, typename = decltype(std::declval<const Backend&>().SetBatch(
+                                         std::declval<const std::vector<Entry>&>()))>
   Derived SetBatch(const std::vector<Entry>& entries) const {
     return Derived(tree_.SetBatch(entries));
   }
@@ -132,9 +125,13 @@ class ImtMapCore {
   std::vector<Entry> ToVector() const { return tree_.ToVector(); }
 
   template <typename F>
-  void ForEach(F&& fn) const { tree_.ForEach(std::forward<F>(fn)); }
+  void ForEach(F&& fn) const {
+    tree_.ForEach(std::forward<F>(fn));
+  }
   template <typename F>
-  bool ForEachUntil(F&& fn) const { return tree_.ForEachUntil(std::forward<F>(fn)); }
+  bool ForEachUntil(F&& fn) const {
+    return tree_.ForEachUntil(std::forward<F>(fn));
+  }
   template <typename F, typename Backend = Tree>
   auto ForEachView(F&& fn) const -> decltype(std::declval<const Backend&>().ForEachView(fn)) {
     return tree_.ForEachView(std::forward<F>(fn));
@@ -154,9 +151,12 @@ class ImtMapCore {
     return tree_.DebugStatsForTest();
   }
 
- protected:
+ private:
+  friend Derived;
+  ImtMapCore() = default;
   explicit ImtMapCore(Tree tree) : tree_(std::move(tree)) {}
 
+ protected:
   static std::optional<Derived> FromOptionalTree(std::optional<Tree> tree) {
     if (!tree) return std::nullopt;
     return Derived(std::move(*tree));
@@ -173,8 +173,8 @@ using ImtMapViewBase = ImtMapCore<Derived, Key, PackedString, Comp, Tree>;
 template <typename Key, typename Value, typename Comp = std::less<Key>,
           typename RefCountPolicy = NonAtomicRefCount,
           typename Tree = ImmutableTree<Key, Value, Comp, RefCountPolicy>>
-class ImtMap : public detail::ImtMapCore<ImtMap<Key, Value, Comp, RefCountPolicy, Tree>, Key,
-                                         Value, Comp, Tree> {
+class ImtMap : public detail::ImtMapCore<ImtMap<Key, Value, Comp, RefCountPolicy, Tree>, Key, Value,
+                                         Comp, Tree> {
   using Base = detail::ImtMapCore<ImtMap, Key, Value, Comp, Tree>;
   friend Base;
 
@@ -199,8 +199,7 @@ class ImtMap<Key, PackedString, Comp, RefCountPolicy,
                  AdaptiveImmutableTree<Key, PackedString, TreeComp, TreeRefCount, Policy>>,
           Key, Comp, AdaptiveImmutableTree<Key, PackedString, TreeComp, TreeRefCount, Policy>> {
   using Base = detail::ImtMapViewBase<
-      ImtMap, Key, Comp,
-      AdaptiveImmutableTree<Key, PackedString, TreeComp, TreeRefCount, Policy>>;
+      ImtMap, Key, Comp, AdaptiveImmutableTree<Key, PackedString, TreeComp, TreeRefCount, Policy>>;
   friend Base;
 
  public:
@@ -215,9 +214,9 @@ class ImtMap<PackedString, PackedString, Comp, RefCountPolicy,
           ImtMap<PackedString, PackedString, Comp, RefCountPolicy,
                  AdaptiveImmutableHash<PackedString, TreeRefCount, Policy, Hash>>,
           PackedString, Comp, AdaptiveImmutableHash<PackedString, TreeRefCount, Policy, Hash>> {
-  using Base = detail::ImtMapViewBase<
-      ImtMap, PackedString, Comp,
-      AdaptiveImmutableHash<PackedString, TreeRefCount, Policy, Hash>>;
+  using Base =
+      detail::ImtMapViewBase<ImtMap, PackedString, Comp,
+                             AdaptiveImmutableHash<PackedString, TreeRefCount, Policy, Hash>>;
   friend Base;
 
  public:

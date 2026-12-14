@@ -1,3 +1,5 @@
+#include "immutable_container/immutable_tree.h"
+
 #include <functional>
 #include <iostream>
 #include <stdexcept>
@@ -5,7 +7,6 @@
 #include <utility>
 #include <vector>
 
-#include "immutable_container/immutable_tree.h"
 #include "immutable_container/packed_string.h"
 #include "immutable_container/ref_count_policy.h"
 
@@ -71,7 +72,7 @@ void TestInsertPersistenceAndDuplicateFailure() {
 
   auto maybe_one = empty.Insert(2, "two");
   Require(maybe_one.has_value(), "insert into empty tree succeeds");
-  const auto tree_one = *maybe_one;
+  const auto& tree_one = *maybe_one;
 
   Require(empty.Empty(), "original empty tree remains empty after insert");
   Require(!empty.Contains(2), "original empty tree does not contain inserted key");
@@ -86,7 +87,7 @@ void TestInsertPersistenceAndDuplicateFailure() {
 
   auto maybe_three = tree_one.Insert(1, "one");
   Require(maybe_three.has_value(), "second insert succeeds");
-  const auto tree_two = *maybe_three;
+  const auto& tree_two = *maybe_three;
 
   Require(!tree_one.Contains(1), "previous version does not contain later key");
   Require(tree_two.Contains(1), "new version contains later key");
@@ -103,7 +104,7 @@ void TestComparatorDoesNotRequireKeyEquality() {
 
   auto maybe_one = tree.Insert(WrappedKey{1}, "one");
   Require(maybe_one.has_value(), "custom comparator insert succeeds");
-  const auto with_one = *maybe_one;
+  const auto& with_one = *maybe_one;
 
   Require(with_one.Contains(WrappedKey{1}), "custom comparator contains inserted key");
   RequireEqual(*with_one.Find(WrappedKey{1}), std::string("one"),
@@ -121,7 +122,7 @@ void TestUpdateAndSetCreateNewVersions() {
 
   auto maybe_updated = tree.Update(2, "TWO");
   Require(maybe_updated.has_value(), "Update of existing key succeeds");
-  const auto updated = *maybe_updated;
+  const auto& updated = *maybe_updated;
 
   RequireEqual(*tree.Find(2), std::string("two"), "Update leaves old version unchanged");
   RequireEqual(*updated.Find(2), std::string("TWO"), "Update changes value in new version");
@@ -154,30 +155,25 @@ void TestEraseCreatesNewVersions() {
 
   auto maybe_without_leaf = tree.Erase(1);
   Require(maybe_without_leaf.has_value(), "Erase leaf succeeds");
-  const auto without_leaf = *maybe_without_leaf;
+  const auto& without_leaf = *maybe_without_leaf;
   Require(tree.Contains(1), "Erase leaf leaves old version unchanged");
   Require(!without_leaf.Contains(1), "Erase leaf removes key in new version");
   RequireEqual(without_leaf.Size(), tree.Size() - 1, "Erase leaf decreases size");
 
   auto maybe_without_one_child = without_leaf.Erase(2);
   Require(maybe_without_one_child.has_value(), "Erase one-child node succeeds");
-  const auto without_one_child = *maybe_without_one_child;
+  const auto& without_one_child = *maybe_without_one_child;
   Require(without_leaf.Contains(2), "Erase one-child leaves previous version unchanged");
   Require(!without_one_child.Contains(2), "Erase one-child removes key in new version");
 
   auto maybe_without_two_children = tree.Erase(4);
   Require(maybe_without_two_children.has_value(), "Erase two-child node succeeds");
-  const auto without_two_children = *maybe_without_two_children;
+  const auto& without_two_children = *maybe_without_two_children;
   Require(tree.Contains(4), "Erase two-child leaves old version unchanged");
   Require(!without_two_children.Contains(4), "Erase two-child removes key in new version");
 
   const std::vector<std::pair<int, std::string>> expected = {
-      {1, "one"},
-      {2, "two"},
-      {3, "three"},
-      {5, "five"},
-      {6, "six"},
-      {7, "seven"},
+      {1, "one"}, {2, "two"}, {3, "three"}, {5, "five"}, {6, "six"}, {7, "seven"},
   };
   Require(without_two_children.ToVector() == expected,
           "Erase two-child keeps sorted key-value order");
@@ -192,7 +188,8 @@ void TestAvlBalancingForSortedInput() {
   }
 
   RequireEqual(tree.Size(), std::size_t{100}, "sorted insertion size");
-  Require(tree.Height() > 6 && tree.Height() < 9, "AVL height remains logarithmic for sorted insertion");
+  Require(tree.Height() > 6 && tree.Height() < 9,
+          "AVL height remains logarithmic for sorted insertion");
   for (int i = 1; i <= 100; ++i) {
     RequireEqual(*tree.Find(i), std::to_string(i), "AVL tree finds key");
   }
@@ -263,25 +260,28 @@ void TestSharedNodeObservation() {
       {7, "seven"},
   });
 
+  // Intentionally retains second handle to verify root refcount.
+  // NOLINTNEXTLINE(performance-unnecessary-copy-initialization)
   const auto copied = tree;
+  (void)copied;
   Require(tree.DebugRootUseCountForTest() >= 2, "copying a tree shares root pointer");
 
   auto maybe_inserted = tree.Insert(8, "eight");
   Require(maybe_inserted.has_value(), "insert for sharing test succeeds");
-  const auto inserted = *maybe_inserted;
+  const auto& inserted = *maybe_inserted;
   Require(inserted.DebugSharedNodeCountForTest(tree) > 0,
           "new version shares at least one untouched subtree node");
 
   auto maybe_updated = tree.Update(7, "SEVEN");
   Require(maybe_updated.has_value(), "update for sharing test succeeds");
-  const auto updated = *maybe_updated;
+  const auto& updated = *maybe_updated;
   Require(updated.DebugSharedNodeCountForTest(tree) > 0,
           "updated version shares at least one untouched subtree node");
 }
 
 void TestIntrusiveRefCountPolicyParameterAndLiveNodes() {
-  using AtomicTree = immutable_container::ImmutableTree<
-      int, std::string, std::less<int>, immutable_container::AtomicRefCount>;
+  using AtomicTree = immutable_container::ImmutableTree<int, std::string, std::less<int>,
+                                                        immutable_container::AtomicRefCount>;
 
   AtomicTree atomic_tree;
   auto atomic_one = atomic_tree.Insert(1, "one");
@@ -308,25 +308,30 @@ void TestIntrusiveRefCountPolicyParameterAndLiveNodes() {
 }
 
 struct CountingRefCount {
-  class Counter : public immutable_container::NonAtomicRefCount::Counter {
+  class Counter {
    public:
     void Retain() const {
       ++operations;
-      immutable_container::NonAtomicRefCount::Counter::Retain();
+      inner_.Retain();
     }
 
     bool Release() const {
       ++operations;
-      return immutable_container::NonAtomicRefCount::Counter::Release();
+      return inner_.Release();
     }
 
+    std::size_t Load() const { return inner_.Load(); }
+
     inline static std::size_t operations = 0;
+
+   private:
+    immutable_container::NonAtomicRefCount::Counter inner_;
   };
 };
 
 void TestInsertUpdateEraseMoveWithoutExtraRefCounts() {
-  using Tree = immutable_container::ImmutableTree<int, std::string,
-                                                  std::less<int>, CountingRefCount>;
+  using Tree =
+      immutable_container::ImmutableTree<int, std::string, std::less<int>, CountingRefCount>;
   Tree empty;
   const auto before_insert = CountingRefCount::Counter::operations;
   auto one = empty.Insert(1, "one");
@@ -348,8 +353,8 @@ void TestInsertUpdateEraseMoveWithoutExtraRefCounts() {
 }
 
 void TestFindBorrowsNodesWithoutChangingRefCounts() {
-  using Tree = immutable_container::ImmutableTree<int, std::string,
-                                                  std::less<int>, CountingRefCount>;
+  using Tree =
+      immutable_container::ImmutableTree<int, std::string, std::less<int>, CountingRefCount>;
   const auto original = Tree::FromSortedUniqueEntries({{1, "one"}, {2, "two"}, {3, "three"}});
   const auto updated = original.Set(3, "THREE");
   const auto before_lookup = CountingRefCount::Counter::operations;
@@ -373,8 +378,7 @@ void TestPackedStringTreeNodeLayoutBudget() {
                "ImmutableTree internal size field is uint32_t");
   Require(Tree::DebugHeightFieldBytesForTest() <= 2,
           "ImmutableTree internal height field is no larger than uint16_t");
-  Require(Tree::DebugNodeBytesForTest() <= 64,
-          "packed ImmutableTree node stays within 64 bytes");
+  Require(Tree::DebugNodeBytesForTest() <= 64, "packed ImmutableTree node stays within 64 bytes");
 #endif
 }
 
@@ -400,13 +404,11 @@ void TestForEachOnEmptyTreeDoesNothing() {
 void TestForEachVisitsAllInAscendingOrder() {
   const auto tree = BuildTree({{3, "c"}, {1, "a"}, {4, "d"}, {5, "e"}, {2, "b"}});
   std::vector<std::pair<int, std::string>> seen;
-  tree.ForEach([&seen](const int& key, const std::string& value) {
-    seen.emplace_back(key, value);
-  });
+  tree.ForEach(
+      [&seen](const int& key, const std::string& value) { seen.emplace_back(key, value); });
   RequireEqual(seen.size(), std::size_t{5}, "ForEach visits every key once");
   for (std::size_t i = 1; i < seen.size(); ++i) {
-    Require(seen[i - 1].first < seen[i].first,
-            "ForEach yields keys in strictly ascending order");
+    Require(seen[i - 1].first < seen[i].first, "ForEach yields keys in strictly ascending order");
   }
   Require(seen == tree.ToVector(), "ForEach output matches ToVector");
 }
@@ -415,20 +417,18 @@ void TestForEachUntilStopsOnFalseAndReportsCompletion() {
   const auto tree = BuildTree({{1, "a"}, {2, "b"}, {3, "c"}, {4, "d"}, {5, "e"}});
 
   std::vector<int> seen_full;
-  const bool full_walk = tree.ForEachUntil(
-      [&seen_full](const int& key, const std::string&) {
-        seen_full.push_back(key);
-        return true;
-      });
+  const bool full_walk = tree.ForEachUntil([&seen_full](const int& key, const std::string&) {
+    seen_full.push_back(key);
+    return true;
+  });
   Require(full_walk, "ForEachUntil returns true when never stopped");
   RequireEqual(seen_full.size(), std::size_t{5}, "ForEachUntil completes when always true");
 
   std::vector<int> seen_stopped;
-  const bool stopped = tree.ForEachUntil(
-      [&seen_stopped](const int& key, const std::string&) {
-        seen_stopped.push_back(key);
-        return key < 3;
-      });
+  const bool stopped = tree.ForEachUntil([&seen_stopped](const int& key, const std::string&) {
+    seen_stopped.push_back(key);
+    return key < 3;
+  });
   Require(!stopped, "ForEachUntil returns false when callback returns false");
   RequireEqual(seen_stopped.size(), std::size_t{3},
                "ForEachUntil stops immediately after the false-returning call");
@@ -437,8 +437,7 @@ void TestForEachUntilStopsOnFalseAndReportsCompletion() {
 
 void TestForEachRespectsCustomComparator() {
   immutable_container::ImmutableTree<int, std::string, std::greater<int>> tree;
-  for (const auto& item :
-       std::vector<std::pair<int, std::string>>{{1, "a"}, {3, "c"}, {2, "b"}}) {
+  for (const auto& item : std::vector<std::pair<int, std::string>>{{1, "a"}, {3, "c"}, {2, "b"}}) {
     auto next = tree.Insert(item.first, item.second);
     Require(next.has_value(), "Insert into greater-ordered tree succeeds");
     tree = *next;
@@ -454,8 +453,8 @@ void TestForEachRespectsCustomComparator() {
 
 void TestTransparentSetAsAndEraseAs() {
   using PackedString = immutable_container::PackedString;
-  using Tree = immutable_container::ImmutableTree<
-      PackedString, std::string, immutable_container::PackedStringLess>;
+  using Tree = immutable_container::ImmutableTree<PackedString, std::string,
+                                                  immutable_container::PackedStringLess>;
 
   Tree t;
   std::string payload(64, 'a');
@@ -466,8 +465,7 @@ void TestTransparentSetAsAndEraseAs() {
           "SetAs stores moved value");
 
   std::string replacement(64, 'b');
-  const Tree updated =
-      t.SetAs(std::string_view("long_key_alpha_0001"), std::move(replacement));
+  const Tree updated = t.SetAs(std::string_view("long_key_alpha_0001"), std::move(replacement));
   RequireEqual(*t.FindAs(std::string_view("long_key_alpha_0001")), std::string(64, 'a'),
                "SetAs keeps earlier version intact");
   RequireEqual(*updated.FindAs(std::string_view("long_key_alpha_0001")), std::string(64, 'b'),

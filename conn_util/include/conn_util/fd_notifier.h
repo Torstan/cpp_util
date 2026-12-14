@@ -5,7 +5,7 @@
 namespace conn_util {
 
 class FdNotifier {
-public:
+ public:
   FdNotifier();
   ~FdNotifier();
 
@@ -17,7 +17,7 @@ public:
   Status notify();
   Status drain();
 
-private:
+ private:
   int read_fd_ = -1;
   int write_fd_ = -1;
 };

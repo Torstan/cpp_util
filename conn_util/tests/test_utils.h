@@ -14,16 +14,13 @@ inline void Require(bool condition, const std::string& message) {
 
 inline void RequireEqual(std::string_view actual, std::string_view expected,
                          const std::string& message) {
-  Require(actual == expected, message + ": expected [" +
-                                std::string(expected) + "], got [" +
-                                std::string(actual) + "]");
+  Require(actual == expected, message + ": expected [" + std::string(expected) + "], got [" +
+                                  std::string(actual) + "]");
 }
 
-inline void RequireEqualInt(int actual, int expected,
-                            const std::string& message) {
-  Require(actual == expected, message + ": expected " +
-                                std::to_string(expected) + ", got " +
-                                std::to_string(actual));
+inline void RequireEqualInt(int actual, int expected, const std::string& message) {
+  Require(actual == expected,
+          message + ": expected " + std::to_string(expected) + ", got " + std::to_string(actual));
 }
 
 }  // namespace conn_util_test

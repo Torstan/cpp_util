@@ -79,7 +79,7 @@ class RangeTree {
       traverse(node->right.get());
     };
     traverse(root_.get());
-    std::cout << std::endl;
+    std::cout << '\n';
   }
 
   std::vector<int> Query(const Interval& interval) const {

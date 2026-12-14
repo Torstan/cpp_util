@@ -2,8 +2,8 @@
 #define IMMUTABLE_CONTAINER_PACKED_STRING_H_
 
 #include <cassert>
-#include <cstdint>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -28,8 +28,7 @@ class PackedString {
  public:
   PackedString() noexcept { SetShortEmpty(); }
 
-  PackedString(const char* text)
-      : PackedString(text, text == nullptr ? 0 : std::strlen(text)) {}
+  PackedString(const char* text) : PackedString(text, text == nullptr ? 0 : std::strlen(text)) {}
 
   PackedString(const std::string& text) : PackedString(text.data(), text.size()) {}
 
@@ -88,9 +87,7 @@ class PackedString {
   }
 
 #ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
-  static constexpr std::size_t DebugInlineCapacityForTest() noexcept {
-    return kInlineCapacity;
-  }
+  static constexpr std::size_t DebugInlineCapacityForTest() noexcept { return kInlineCapacity; }
 
   bool DebugIsInlineForTest() const noexcept { return IsShort(); }
 #endif
@@ -106,8 +103,7 @@ class PackedString {
   enum class Mode : std::uint8_t { kShort = 0, kOwnedLong = 1, kBorrowed = 2 };
 
   static constexpr std::size_t kInlineCapacity = 14;
-  static constexpr std::size_t kMaxLongSize =
-      std::numeric_limits<std::uint32_t>::max();
+  static constexpr std::size_t kMaxLongSize = std::numeric_limits<std::uint32_t>::max();
 
   union Storage {
     struct ShortValue {
@@ -124,16 +120,15 @@ class PackedString {
     } long_value;
   };
   static_assert(sizeof(const char*) == 8, "PackedString requires 64-bit pointers");
-  static_assert(offsetof(Storage::ShortValue, tag) == 15 &&
-                    offsetof(Storage::LongValue, tag) == 15,
+  static_assert(offsetof(Storage::ShortValue, tag) == 15 && offsetof(Storage::LongValue, tag) == 15,
                 "PackedString tag byte must occupy offset 15");
 
   static PackedString Borrowed(const char* data, std::size_t size) noexcept {
     assert(size <= kMaxLongSize && (size == 0 || data != nullptr));
     PackedString result;
     if (size != 0 && size <= kMaxLongSize) {
-      result.storage_.long_value = {data, static_cast<std::uint32_t>(size), {},
-                                    ToTag(Mode::kBorrowed)};
+      result.storage_.long_value = {
+          data, static_cast<std::uint32_t>(size), {}, ToTag(Mode::kBorrowed)};
     }
     return result;
   }
@@ -150,6 +145,8 @@ class PackedString {
       if (size != 0) {
         std::memcpy(storage_.short_value.data, data, size);
       }
+      // Inline short storage does not allocate.
+      // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks)
       storage_.short_value.tag = ToTag(Mode::kShort);
       return;
     }
@@ -161,6 +158,8 @@ class PackedString {
 
   void Clear() noexcept {
     if (ModeValue() == Mode::kOwnedLong) {
+      // Tag byte 15 distinguishes owned long buffers from borrowed/short storage.
+      // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDelete,clang-analyzer-unix.MismatchedDeallocator)
       delete[] storage_.long_value.data;
     }
     SetShortEmpty();

@@ -1,7 +1,5 @@
 #include "conn_util/socket_utils.h"
 
-#include "conn_util/endpoint.h"
-
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -10,6 +8,8 @@
 
 #include <cerrno>
 
+#include "conn_util/endpoint.h"
+
 namespace conn_util {
 
 int SetNonBlocking(int fd) {
@@ -17,10 +17,11 @@ int SetNonBlocking(int fd) {
   if (flags < 0) {
     return -1;
   }
-  if ((flags & O_NONBLOCK) != 0) {
+  const unsigned int uflags = static_cast<unsigned int>(flags);
+  if ((uflags & static_cast<unsigned int>(O_NONBLOCK)) != 0U) {
     return 0;
   }
-  return fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+  return fcntl(fd, F_SETFL, static_cast<int>(uflags | static_cast<unsigned int>(O_NONBLOCK)));
 }
 
 int SetTcpNoDelay(int fd) {
@@ -43,8 +44,8 @@ int CreateTcpListenSocket(const Endpoint& endpoint, int backlog) {
   int reuse = 1;
   if (fcntl(fd, F_SETFD, FD_CLOEXEC) != 0 ||
       setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) != 0 ||
-      bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 ||
-      listen(fd, backlog) != 0 || SetNonBlocking(fd) != 0) {
+      bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 || listen(fd, backlog) != 0 ||
+      SetNonBlocking(fd) != 0) {
     const int saved = errno;
     close(fd);
     errno = saved;
@@ -60,8 +61,7 @@ int CreateTcpClientSocket() {
     return -1;
   }
 
-  if (fcntl(fd, F_SETFD, FD_CLOEXEC) != 0 || SetNonBlocking(fd) != 0 ||
-      SetTcpNoDelay(fd) != 0) {
+  if (fcntl(fd, F_SETFD, FD_CLOEXEC) != 0 || SetNonBlocking(fd) != 0 || SetTcpNoDelay(fd) != 0) {
     const int saved = errno;
     close(fd);
     errno = saved;

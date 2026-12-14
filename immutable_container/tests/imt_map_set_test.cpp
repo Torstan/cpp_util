@@ -40,7 +40,8 @@ template <typename Map>
 void RequirePackedMapBehavior(const std::string& label) {
   using String = immutable_container::PackedString;
   static_assert(std::is_same_v<decltype(&Map::Find), const String* (Map::*)(const String&) const>);
-  static_assert(std::is_same_v<decltype(&Map::Set), Map (Map::*)(const String&, const String&) const>);
+  static_assert(
+      std::is_same_v<decltype(&Map::Set), Map (Map::*)(const String&, const String&) const>);
   static_assert(std::is_same_v<decltype(&Map::Size), std::size_t (Map::*)() const>);
   static_assert(std::is_same_v<decltype(&Map::Height), int (Map::*)() const>);
   Map map;
@@ -61,8 +62,8 @@ void RequirePackedMapBehavior(const std::string& label) {
   Require(changed.Contains(Pms("k1")), label + " contains k1");
   Require(!changed.Contains(Pms("missing")), label + " misses absent key");
   Require(changed.ToVector() ==
-              std::vector<std::pair<immutable_container::PackedString,
-                                    immutable_container::PackedString>>({
+              std::vector<
+                  std::pair<immutable_container::PackedString, immutable_container::PackedString>>({
                   {Pms("k1"), Pms("v1")},
                   {Pms("k2"), Pms("V2")},
                   {Pms("k3"), Pms("V3")},
@@ -95,12 +96,11 @@ void RequirePackedSetBehavior(const std::string& label) {
   Require(erased.has_value(), label + " erases k2");
   Require(!erased->Contains(Pms("k2")), label + " erased version misses k2");
   Require(added.Contains(Pms("k2")), label + " old version keeps k2");
-  Require(added.ToVector() ==
-              std::vector<immutable_container::PackedString>({
-                  Pms("k1"),
-                  Pms("k2"),
-                  Pms("k3"),
-              }),
+  Require(added.ToVector() == std::vector<immutable_container::PackedString>({
+                                  Pms("k1"),
+                                  Pms("k2"),
+                                  Pms("k3"),
+                              }),
           label + " ToVector sorted");
 }
 
@@ -181,14 +181,17 @@ void TestImtMapSetAndOrdering() {
 
 void TestImtMapRandomWritesMatchStdMapAcrossTreeBackends() {
   using TreeMap = immutable_container::ImtMap<int, int>;
-  using BlockTree = immutable_container::ImmutableBlockTree<
-      int, int, std::less<int>, immutable_container::NonAtomicRefCount, 1024>;
-  using BlockTreeMap = immutable_container::ImtMap<
-      int, int, std::less<int>, immutable_container::NonAtomicRefCount, BlockTree>;
+  using BlockTree =
+      immutable_container::ImmutableBlockTree<int, int, std::less<int>,
+                                              immutable_container::NonAtomicRefCount, 1024>;
+  using BlockTreeMap =
+      immutable_container::ImtMap<int, int, std::less<int>, immutable_container::NonAtomicRefCount,
+                                  BlockTree>;
 
   std::map<int, int> expected;
   TreeMap tree_map;
   BlockTreeMap block_tree_map;
+  // NOLINTNEXTLINE(bugprone-random-generator-seed) -- deterministic test seed
   std::mt19937 rng(1);
   std::uniform_int_distribution<int> key_dist(0, 3000);
   std::uniform_int_distribution<int> value_dist(-1000000, 1000000);
@@ -211,8 +214,7 @@ void TestImtMapRandomWritesMatchStdMapAcrossTreeBackends() {
     Require(tree_value != nullptr, "tree-backed ImtMap contains std::map key");
     Require(block_tree_value != nullptr, "block-tree-backed ImtMap contains std::map key");
     RequireEqual(*tree_value, item.second, "tree-backed ImtMap value matches std::map");
-    RequireEqual(*block_tree_value, item.second,
-                 "block-tree-backed ImtMap value matches std::map");
+    RequireEqual(*block_tree_value, item.second, "block-tree-backed ImtMap value matches std::map");
   }
 }
 
@@ -231,12 +233,11 @@ void RequireFromEntriesMapBehavior(const std::string& label) {
   RequireEqual(*built->Find(1), std::string("one"), label + " finds key 1");
   RequireEqual(*built->Find(2), std::string("two"), label + " finds key 2");
   RequireEqual(*built->Find(3), std::string("three"), label + " finds key 3");
-  Require(built->ToVector() ==
-              std::vector<Entry>({
-                  {1, "one"},
-                  {2, "two"},
-                  {3, "three"},
-              }),
+  Require(built->ToVector() == std::vector<Entry>({
+                                   {1, "one"},
+                                   {2, "two"},
+                                   {3, "three"},
+                               }),
           label + " FromEntries returns sorted vector");
 
   std::vector<Entry> duplicate_entries = {
@@ -255,10 +256,11 @@ void RequireFromEntriesMapBehavior(const std::string& label) {
 
 void TestImtMapFromEntriesAcrossBackends() {
   using TreeMap = immutable_container::ImtMap<int, std::string>;
-  using BlockTree = immutable_container::ImmutableBlockTree<
-      int, std::string, std::less<int>, immutable_container::NonAtomicRefCount, 256>;
-  using BlockMap = immutable_container::ImtMap<
-      int, std::string, std::less<int>, immutable_container::NonAtomicRefCount, BlockTree>;
+  using BlockTree =
+      immutable_container::ImmutableBlockTree<int, std::string, std::less<int>,
+                                              immutable_container::NonAtomicRefCount, 256>;
+  using BlockMap = immutable_container::ImtMap<int, std::string, std::less<int>,
+                                               immutable_container::NonAtomicRefCount, BlockTree>;
 
   RequireFromEntriesMapBehavior<TreeMap>("tree-backed ImtMap::FromEntries");
   RequireFromEntriesMapBehavior<BlockMap>("block-tree-backed ImtMap::FromEntries");
@@ -303,8 +305,7 @@ void RequireFromKeysSetBehavior(const std::string& label) {
   Require(set.Contains(1), label + " contains key 1");
   Require(set.Contains(2), label + " contains key 2");
   Require(set.Contains(3), label + " contains key 3");
-  Require(set.ToVector() == std::vector<int>({1, 2, 3}),
-          label + " FromKeys returns sorted keys");
+  Require(set.ToVector() == std::vector<int>({1, 2, 3}), label + " FromKeys returns sorted keys");
 
   std::vector<int> empty_keys;
   const auto empty = Set::FromKeys(std::move(empty_keys));
@@ -313,11 +314,11 @@ void RequireFromKeysSetBehavior(const std::string& label) {
 
 void TestImtSetFromKeysAcrossBackends() {
   using TreeSet = immutable_container::ImtSet<int>;
-  using BlockTree = immutable_container::ImmutableBlockTree<
-      int, immutable_container::UnitValue, std::less<int>,
-      immutable_container::NonAtomicRefCount, 256>;
-  using BlockSet = immutable_container::ImtSet<
-      int, std::less<int>, immutable_container::NonAtomicRefCount, BlockTree>;
+  using BlockTree =
+      immutable_container::ImmutableBlockTree<int, immutable_container::UnitValue, std::less<int>,
+                                              immutable_container::NonAtomicRefCount, 256>;
+  using BlockSet = immutable_container::ImtSet<int, std::less<int>,
+                                               immutable_container::NonAtomicRefCount, BlockTree>;
 
   RequireFromKeysSetBehavior<TreeSet>("tree-backed ImtSet::FromKeys");
   RequireFromKeysSetBehavior<BlockSet>("block-tree-backed ImtSet::FromKeys");
@@ -325,12 +326,12 @@ void TestImtSetFromKeysAcrossBackends() {
 
 void TestImtSetStringBackends() {
   using TreeSet = immutable_container::ImtSet<std::string>;
-  using BlockTree = immutable_container::ImmutableBlockTree<
-      std::string, immutable_container::UnitValue, std::less<std::string>,
-      immutable_container::NonAtomicRefCount, 512>;
-  using BlockSet =
-      immutable_container::ImtSet<std::string, std::less<std::string>,
-                                  immutable_container::NonAtomicRefCount, BlockTree>;
+  using BlockTree =
+      immutable_container::ImmutableBlockTree<std::string, immutable_container::UnitValue,
+                                              std::less<std::string>,
+                                              immutable_container::NonAtomicRefCount, 512>;
+  using BlockSet = immutable_container::ImtSet<std::string, std::less<std::string>,
+                                               immutable_container::NonAtomicRefCount, BlockTree>;
 
   RequireStringSetBehavior<TreeSet>("tree-backed string ImtSet");
   RequireStringSetBehavior<BlockSet>("block-tree-backed string ImtSet");
@@ -341,17 +342,17 @@ void TestPackedMapAndSetBackends() {
   using UnitValue = immutable_container::UnitValue;
 
   using TreeMap = immutable_container::ImtMap<PackedString, PackedString>;
-  using BlockMapTree = immutable_container::ImmutableBlockTree<
-      PackedString, PackedString, std::less<PackedString>,
-      immutable_container::NonAtomicRefCount, 512>;
+  using BlockMapTree =
+      immutable_container::ImmutableBlockTree<PackedString, PackedString, std::less<PackedString>,
+                                              immutable_container::NonAtomicRefCount, 512>;
   using BlockMap =
       immutable_container::ImtMap<PackedString, PackedString, std::less<PackedString>,
                                   immutable_container::NonAtomicRefCount, BlockMapTree>;
 
   using TreeSet = immutable_container::ImtSet<PackedString>;
-  using BlockSetTree = immutable_container::ImmutableBlockTree<
-      PackedString, UnitValue, std::less<PackedString>,
-      immutable_container::NonAtomicRefCount, 512>;
+  using BlockSetTree =
+      immutable_container::ImmutableBlockTree<PackedString, UnitValue, std::less<PackedString>,
+                                              immutable_container::NonAtomicRefCount, 512>;
   using BlockSet =
       immutable_container::ImtSet<PackedString, std::less<PackedString>,
                                   immutable_container::NonAtomicRefCount, BlockSetTree>;
@@ -359,13 +360,12 @@ void TestPackedMapAndSetBackends() {
   RequirePackedMapBehavior<TreeMap>("packed tree-backed ImtMap");
   RequirePackedMapBehavior<BlockMap>("packed block-tree-backed ImtMap");
 
-  using LargeValueBlockMapTree = immutable_container::ImmutableBlockTree<
-      PackedString, PackedString, std::less<PackedString>,
-      immutable_container::NonAtomicRefCount, 4096>;
+  using LargeValueBlockMapTree =
+      immutable_container::ImmutableBlockTree<PackedString, PackedString, std::less<PackedString>,
+                                              immutable_container::NonAtomicRefCount, 4096>;
   using LargeValueBlockMap =
       immutable_container::ImtMap<PackedString, PackedString, std::less<PackedString>,
-                                  immutable_container::NonAtomicRefCount,
-                                  LargeValueBlockMapTree>;
+                                  immutable_container::NonAtomicRefCount, LargeValueBlockMapTree>;
 
   LargeValueBlockMap large_values;
   for (int i = 0; i < 6; ++i) {
@@ -436,19 +436,19 @@ void TestPackedMapAndSetFindBinaryKeysThroughViews() {
   Require(set.ContainsAs(std::string_view{}), "an empty view can find an empty member");
   Require(set.ContainsAs(std::string_view(with_high_byte)), "view lookup finds a high-byte member");
   Require(!set.ContainsAs(std::string_view(missing)), "view lookup misses an absent member");
-  const std::vector<PackedString> sorted = {Pms(""), Pms(prefix), Pms(with_nul), Pms(with_high_byte)};
+  const std::vector<PackedString> sorted = {Pms(""), Pms(prefix), Pms(with_nul),
+                                            Pms(with_high_byte)};
   RequireEqual(set.ToVector(), sorted,
                "view lookup uses the same byte order as insertion and traversal");
 }
 
 void TestPackedBlockMapValueStoragePersistence() {
   using PackedString = immutable_container::PackedString;
-  using Tree = immutable_container::ImmutableBlockTree<
-      PackedString, PackedString, std::less<PackedString>,
-      immutable_container::NonAtomicRefCount, 4096>;
-  using Map = immutable_container::ImtMap<
-      PackedString, PackedString, std::less<PackedString>,
-      immutable_container::NonAtomicRefCount, Tree>;
+  using Tree =
+      immutable_container::ImmutableBlockTree<PackedString, PackedString, std::less<PackedString>,
+                                              immutable_container::NonAtomicRefCount, 4096>;
+  using Map = immutable_container::ImtMap<PackedString, PackedString, std::less<PackedString>,
+                                          immutable_container::NonAtomicRefCount, Tree>;
 
   Map map;
   const auto one = map.Insert(Pms("a"), Pms(std::string(64, 'x')));
@@ -470,16 +470,13 @@ void TestPackedBlockMapValueStoragePersistence() {
 
 void TestImtMapForEachForwardsToTree() {
   immutable_container::ImtMap<int, std::string> map;
-  for (const auto& item :
-       std::vector<std::pair<int, std::string>>{{3, "c"}, {1, "a"}, {2, "b"}}) {
+  for (const auto& item : std::vector<std::pair<int, std::string>>{{3, "c"}, {1, "a"}, {2, "b"}}) {
     auto next = map.Insert(item.first, item.second);
     Require(next.has_value(), "ImtMap insert succeeds");
     map = *next;
   }
   std::vector<std::pair<int, std::string>> seen;
-  map.ForEach([&seen](const int& key, const std::string& value) {
-    seen.emplace_back(key, value);
-  });
+  map.ForEach([&seen](const int& key, const std::string& value) { seen.emplace_back(key, value); });
   RequireEqual(seen.size(), std::size_t{3}, "ImtMap ForEach visits every entry");
   Require(seen[0].first == 1 && seen[1].first == 2 && seen[2].first == 3,
           "ImtMap ForEach yields ascending keys");
@@ -493,11 +490,10 @@ void TestImtMapForEachUntilPropagatesEarlyExit() {
     map = *next;
   }
   std::vector<int> seen;
-  const bool stopped = map.ForEachUntil(
-      [&seen](const int& key, const std::string&) {
-        seen.push_back(key);
-        return key < 2;
-      });
+  const bool stopped = map.ForEachUntil([&seen](const int& key, const std::string&) {
+    seen.push_back(key);
+    return key < 2;
+  });
   Require(!stopped, "ImtMap ForEachUntil returns false when stopped");
   RequireEqual(seen.size(), std::size_t{2}, "ImtMap ForEachUntil stops after first false");
   RequireEqual(seen.back(), 2, "ImtMap ForEachUntil includes the stopping key");
@@ -532,17 +528,21 @@ void TestImtSetForEachUntilStopsOnFalse() {
 }
 
 struct MapSetCountingPolicy {
-  class Counter : public immutable_container::NonAtomicRefCount::Counter {
+  class Counter {
    public:
     void Retain() const {
       ++ops;
-      immutable_container::NonAtomicRefCount::Counter::Retain();
+      inner_.Retain();
     }
     bool Release() const {
       ++ops;
-      return immutable_container::NonAtomicRefCount::Counter::Release();
+      return inner_.Release();
     }
+    std::size_t Load() const { return inner_.Load(); }
     inline static std::size_t ops = 0;
+
+   private:
+    immutable_container::NonAtomicRefCount::Counter inner_;
   };
 };
 

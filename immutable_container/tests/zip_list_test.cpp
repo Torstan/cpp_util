@@ -1,3 +1,5 @@
+#include "immutable_container/zip_list.h"
+
 #include <functional>
 #include <iostream>
 #include <stdexcept>
@@ -9,7 +11,6 @@
 
 #include "immutable_container/packed_string.h"
 #include "immutable_container/unit_value.h"
-#include "immutable_container/zip_list.h"
 
 namespace {
 
@@ -44,10 +45,9 @@ struct CountingValue {
   CountingValue() : value("") { ++live_count; }
   explicit CountingValue(std::string text) : value(std::move(text)) { ++live_count; }
   CountingValue(const CountingValue& other) : value(other.value) { ++live_count; }
-  CountingValue& operator=(const CountingValue& other) {
-    value = other.value;
-    return *this;
-  }
+  CountingValue(CountingValue&& other) noexcept : value(std::move(other.value)) { ++live_count; }
+  CountingValue& operator=(const CountingValue& other) = default;
+  CountingValue& operator=(CountingValue&& other) noexcept = default;
   ~CountingValue() { --live_count; }
 
   bool operator==(const CountingValue& other) const { return value == other.value; }
@@ -87,8 +87,8 @@ void TestEmptyAndFromSorted() {
   RequireEqual(block.Back().first, 3, "back key");
   RequireEqual(*block.Find(2, std::less<int>()), std::string("two"), "Find hit");
   Require(block.Find(4, std::less<int>()) == nullptr, "Find miss");
-  Require(block.ToVector() == std::vector<std::pair<int, std::string>>({
-                                  {1, "one"}, {2, "two"}, {3, "three"}}),
+  Require(block.ToVector() ==
+              std::vector<std::pair<int, std::string>>({{1, "one"}, {2, "two"}, {3, "three"}}),
           "ToVector preserves sorted entries");
 }
 
@@ -96,8 +96,9 @@ void TestGenericPackSortedEntriesIntoBlocks() {
   using ZipList = immutable_container::ZipList<int, std::string, 128>;
   std::vector<ZipList::Entry> entries;
   const std::size_t total_entries = ZipList::DefaultCapacity() * 2 + 3;
+  entries.reserve(total_entries);
   for (std::size_t i = 0; i < total_entries; ++i) {
-    entries.push_back({static_cast<int>(i), "v" + std::to_string(i)});
+    entries.emplace_back(static_cast<int>(i), "v" + std::to_string(i));
   }
 
   const auto blocks = ZipList::PackSortedEntriesIntoBlocks(std::move(entries));
@@ -105,8 +106,7 @@ void TestGenericPackSortedEntriesIntoBlocks() {
   int expected_key = 0;
   for (const auto& block : blocks) {
     Require(block.Count() > 0, "packed generic block is not empty");
-    Require(block.Count() <= ZipList::DefaultCapacity(),
-            "packed generic block respects capacity");
+    Require(block.Count() <= ZipList::DefaultCapacity(), "packed generic block respects capacity");
     for (std::size_t i = 0; i < block.Count(); ++i) {
       RequireEqual(block[i].first, expected_key, "packed generic key order");
       ++expected_key;
@@ -142,11 +142,10 @@ void TestCopyWithInsertUpdateErase() {
   });
 
   const auto inserted = block.WithInserted(1, 2, "two");
-  Require(inserted.ToVector() == std::vector<std::pair<int, std::string>>({
-                                     {1, "one"}, {2, "two"}, {3, "three"}}),
+  Require(inserted.ToVector() ==
+              std::vector<std::pair<int, std::string>>({{1, "one"}, {2, "two"}, {3, "three"}}),
           "WithInserted inserts at sorted index");
-  Require(block.ToVector() == std::vector<std::pair<int, std::string>>({
-                                {1, "one"}, {3, "three"}}),
+  Require(block.ToVector() == std::vector<std::pair<int, std::string>>({{1, "one"}, {3, "three"}}),
           "WithInserted leaves original unchanged");
 
   const auto updated = inserted.WithUpdated(1, "TWO");
@@ -162,8 +161,9 @@ void TestCopyWithInsertUpdateErase() {
 void TestSplitAndMerge() {
   using ZipList = immutable_container::ZipList<int, std::string, 256>;
   std::vector<std::pair<int, std::string>> entries;
+  entries.reserve(ZipList::DefaultCapacity());
   for (int i = 0; i < static_cast<int>(ZipList::DefaultCapacity()); ++i) {
-    entries.push_back({i, std::to_string(i)});
+    entries.emplace_back(i, std::to_string(i));
   }
   const auto full = ZipList::FromSortedEntries(entries);
   Require(full.Full(), "test block is full");
@@ -181,8 +181,7 @@ void TestSplitAndMerge() {
   const auto small_right = ZipList::FromSortedEntries({{2, "two"}});
   Require(ZipList::CanMerge(small_left, small_right), "small blocks can merge");
   const auto merged = ZipList::Merged(small_left, small_right);
-  Require(merged.ToVector() == std::vector<std::pair<int, std::string>>({
-                                 {1, "one"}, {2, "two"}}),
+  Require(merged.ToVector() == std::vector<std::pair<int, std::string>>({{1, "one"}, {2, "two"}}),
           "Merged appends sorted adjacent blocks");
 }
 
@@ -268,8 +267,7 @@ void TestPackedMapPackSortedEntriesIntoBlocks() {
   std::vector<ZipList::Entry> entries;
   for (int i = 0; i < 40; ++i) {
     const std::string key = "key_" + std::string(28, '0') + std::to_string(i);
-    const std::string value =
-        "value_" + std::string(58, static_cast<char>('a' + i % 26));
+    const std::string value = "value_" + std::string(58, static_cast<char>('a' + i % 26));
     entries.push_back({PackedString(key), PackedString(value)});
   }
 
@@ -305,14 +303,12 @@ void TestPackedStringMapPayloadBudgetAndLifetime() {
   });
   Require(oversized.FindValue(Ps("huge"), std::less<PackedString>()) != nullptr,
           "packed map stores single oversized value externally");
-  Require(*oversized.FindValue(Ps("huge"), std::less<PackedString>()) ==
-              RepeatedPacked('x', 2000),
+  Require(*oversized.FindValue(Ps("huge"), std::less<PackedString>()) == RepeatedPacked('x', 2000),
           "packed map finds oversized external value");
   Require(oversized.CanInsert(Ps("small"), Ps("value")),
           "packed map v2 can add normal key beside oversized value");
 
-  const auto two_large_values =
-      oversized.WithInserted(1, Ps("small"), RepeatedPacked('y', 2000));
+  const auto two_large_values = oversized.WithInserted(1, Ps("small"), RepeatedPacked('y', 2000));
   RequireEqual(two_large_values.Count(), std::size_t{2},
                "packed map v2 stores multiple large values in one block");
   Require(*two_large_values.FindValue(Ps("huge"), std::less<PackedString>()) ==
@@ -332,9 +328,9 @@ void TestPackedStringMapPayloadBudgetAndLifetime() {
                "packed map v2 does not split solely because a value is large");
   RequireEqual(insert_blocks[0].Count(), std::size_t{3},
                "packed map v2 keeps small-key large-value entries together");
-  Require(*insert_blocks[0].FindValue(Ps("b"), std::less<PackedString>()) ==
-              RepeatedPacked('B', 2000),
-          "packed map v2 split path preserves large inserted value");
+  Require(
+      *insert_blocks[0].FindValue(Ps("b"), std::less<PackedString>()) == RepeatedPacked('B', 2000),
+      "packed map v2 split path preserves large inserted value");
 
   const auto middle_update_base = ZipList::FromSortedEntries({
       {Ps("a"), RepeatedPacked('a', 50)},
@@ -347,13 +343,12 @@ void TestPackedStringMapPayloadBudgetAndLifetime() {
                "packed map v2 does not split solely because updated value is large");
   RequireEqual(update_blocks[0].Count(), std::size_t{3},
                "packed map v2 keeps updated large value with small keys");
-  Require(*update_blocks[0].FindValue(Ps("b"), std::less<PackedString>()) ==
-              RepeatedPacked('U', 2000),
-          "packed map updated split block value");
+  Require(
+      *update_blocks[0].FindValue(Ps("b"), std::less<PackedString>()) == RepeatedPacked('U', 2000),
+      "packed map updated split block value");
 
   ZipList copied = oversized;
-  const PackedString* copied_value =
-      copied.FindValue(Ps("huge"), std::less<PackedString>());
+  const PackedString* copied_value = copied.FindValue(Ps("huge"), std::less<PackedString>());
   Require(copied_value != nullptr, "packed map copy finds oversized external value");
   Require(*copied_value == RepeatedPacked('x', 2000),
           "packed map copy keeps oversized external value");
@@ -361,8 +356,7 @@ void TestPackedStringMapPayloadBudgetAndLifetime() {
           "packed map copy keeps stable oversized value pointer");
 
   ZipList moved = std::move(copied);
-  const PackedString* moved_value =
-      moved.FindValue(Ps("huge"), std::less<PackedString>());
+  const PackedString* moved_value = moved.FindValue(Ps("huge"), std::less<PackedString>());
   Require(moved_value != nullptr, "packed map move finds oversized external value");
   Require(*moved_value == RepeatedPacked('x', 2000),
           "packed map move keeps oversized external value");
@@ -381,8 +375,7 @@ void TestPackedMapZipListMetadataBudget() {
   using PackedString = immutable_container::PackedString;
   using ZipList = immutable_container::ZipList<PackedString, PackedString, 4096>;
 
-  RequireEqual(ZipList::DebugKeyRefBytesForTest(), std::size_t{4},
-               "packed map key ref is 4 bytes");
+  RequireEqual(ZipList::DebugKeyRefBytesForTest(), std::size_t{4}, "packed map key ref is 4 bytes");
   Require(ZipList::DebugCountFieldBytesForTest() <= 2,
           "packed map count field is at most uint16_t");
   Require(ZipList::DebugPayloadUsedFieldBytesForTest() <= 2,
@@ -402,8 +395,7 @@ void TestPackedMapZipListCompactKeyRefsAndStableValues() {
       {RepeatedPacked('c', 32), RepeatedPacked('z', 64)},
   });
 
-  const PackedString* value =
-      block.FindValue(RepeatedPacked('b', 32), std::less<PackedString>());
+  const PackedString* value = block.FindValue(RepeatedPacked('b', 32), std::less<PackedString>());
   Require(value != nullptr, "compact packed map finds key");
   Require(value == block.FindValue(RepeatedPacked('b', 32), std::less<PackedString>()),
           "compact packed map FindValue pointer is stable");
@@ -414,8 +406,7 @@ void TestPackedMapZipListCompactKeyRefsAndStableValues() {
   });
   Require(external_key_block.FrontKey() == RepeatedPacked('q', 8192),
           "compact packed map external key remains readable");
-  Require(*external_key_block.FindValue(RepeatedPacked('q', 8192),
-                                        std::less<PackedString>()) ==
+  Require(*external_key_block.FindValue(RepeatedPacked('q', 8192), std::less<PackedString>()) ==
               Ps("large-key-value"),
           "compact packed map external key finds value");
 
@@ -457,14 +448,10 @@ void TestPackedMapPublicKeyAccessorsReturnOwningValues() {
     delete block;
   }
 
-  Require(key_at == RepeatedPacked('a', 80),
-          "packed map KeyAt returns an owning value");
-  Require(front_key == RepeatedPacked('a', 80),
-          "packed map FrontKey returns an owning value");
-  Require(back_key == RepeatedPacked('b', 80),
-          "packed map BackKey returns an owning value");
-  Require(entry_key == RepeatedPacked('b', 80),
-          "packed map operator[] returns an owning key");
+  Require(key_at == RepeatedPacked('a', 80), "packed map KeyAt returns an owning value");
+  Require(front_key == RepeatedPacked('a', 80), "packed map FrontKey returns an owning value");
+  Require(back_key == RepeatedPacked('b', 80), "packed map BackKey returns an owning value");
+  Require(entry_key == RepeatedPacked('b', 80), "packed map operator[] returns an owning key");
 }
 
 void TestPackedMapZipListValueStorageStrategy() {
@@ -482,8 +469,7 @@ void TestPackedMapZipListValueStorageStrategy() {
   RequireEqual(block.DebugExternalValueCountForTest(), std::size_t{0},
                "packed map avoids external value allocations for 64-byte values");
 
-  const PackedString* value =
-      block.FindValue(RepeatedPacked('b', 32), std::less<PackedString>());
+  const PackedString* value = block.FindValue(RepeatedPacked('b', 32), std::less<PackedString>());
   Require(value != nullptr, "packed map finds inline-slab value");
   Require(value == block.FindValue(RepeatedPacked('b', 32), std::less<PackedString>()),
           "packed map inline-slab value pointer is stable");
@@ -501,14 +487,11 @@ void TestPackedMapZipListLargeValuesStillWork() {
       {Ps("c"), RepeatedPacked('z', 1024)},
   });
 
-  Require(*block.FindValue(Ps("a"), std::less<PackedString>()) ==
-              RepeatedPacked('x', 128),
+  Require(*block.FindValue(Ps("a"), std::less<PackedString>()) == RepeatedPacked('x', 128),
           "packed map finds 128-byte value");
-  Require(*block.FindValue(Ps("b"), std::less<PackedString>()) ==
-              RepeatedPacked('y', 256),
+  Require(*block.FindValue(Ps("b"), std::less<PackedString>()) == RepeatedPacked('y', 256),
           "packed map finds 256-byte value");
-  Require(*block.FindValue(Ps("c"), std::less<PackedString>()) ==
-              RepeatedPacked('z', 1024),
+  Require(*block.FindValue(Ps("c"), std::less<PackedString>()) == RepeatedPacked('z', 1024),
           "packed map finds 1024-byte value");
 }
 
@@ -547,11 +530,9 @@ void TestPackedMapZipListBorrowedValueCopyMoveUpdateRegression() {
   const auto updated = moved.WithUpdated(1, RepeatedPacked('z', 64));
   RequireEqual(updated.DebugExternalValueCountForTest(), std::size_t{0},
                "packed map update keeps 64-byte value in value slab");
-  Require(*updated.FindValue(Ps("b"), std::less<PackedString>()) ==
-              RepeatedPacked('z', 64),
+  Require(*updated.FindValue(Ps("b"), std::less<PackedString>()) == RepeatedPacked('z', 64),
           "packed map update preserves borrowed value content");
-  Require(*moved.FindValue(Ps("b"), std::less<PackedString>()) ==
-              RepeatedPacked('y', 64),
+  Require(*moved.FindValue(Ps("b"), std::less<PackedString>()) == RepeatedPacked('y', 64),
           "packed map update leaves previous borrowed value version unchanged");
 #endif
 }
@@ -559,10 +540,8 @@ void TestPackedMapZipListBorrowedValueCopyMoveUpdateRegression() {
 void TestPackedZipListMoveOperationsAreNoexcept() {
   using PackedString = immutable_container::PackedString;
   using UnitValue = immutable_container::UnitValue;
-  using PackedMapZipList =
-      immutable_container::ZipList<PackedString, PackedString, 4096>;
-  using PackedSetZipList =
-      immutable_container::ZipList<PackedString, UnitValue, 4096>;
+  using PackedMapZipList = immutable_container::ZipList<PackedString, PackedString, 4096>;
+  using PackedSetZipList = immutable_container::ZipList<PackedString, UnitValue, 4096>;
 
   Require(std::is_nothrow_move_constructible<PackedMapZipList>::value,
           "packed map ZipList move constructor is noexcept");
@@ -577,10 +556,8 @@ void TestPackedZipListMoveOperationsAreNoexcept() {
 void TestPackedZipListMoveRebasesBorrowedPayloadPointers() {
   using PackedString = immutable_container::PackedString;
   using UnitValue = immutable_container::UnitValue;
-  using PackedMapZipList =
-      immutable_container::ZipList<PackedString, PackedString, 4096>;
-  using PackedSetZipList =
-      immutable_container::ZipList<PackedString, UnitValue, 4096>;
+  using PackedMapZipList = immutable_container::ZipList<PackedString, PackedString, 4096>;
+  using PackedSetZipList = immutable_container::ZipList<PackedString, UnitValue, 4096>;
 
   PackedMapZipList moved_map;
   {
@@ -591,8 +568,7 @@ void TestPackedZipListMoveRebasesBorrowedPayloadPointers() {
     moved_map = std::move(*source);
     delete source;
   }
-  Require(*moved_map.FindValue(RepeatedPacked('b', 32),
-                               std::less<PackedString>()) ==
+  Require(*moved_map.FindValue(RepeatedPacked('b', 32), std::less<PackedString>()) ==
               RepeatedPacked('y', 64),
           "packed map move rebases borrowed value payload pointers");
 
@@ -605,8 +581,7 @@ void TestPackedZipListMoveRebasesBorrowedPayloadPointers() {
     moved_set = std::move(*source);
     delete source;
   }
-  Require(moved_set.FindValue(RepeatedPacked('b', 64),
-                              std::less<PackedString>()) != nullptr,
+  Require(moved_set.FindValue(RepeatedPacked('b', 64), std::less<PackedString>()) != nullptr,
           "packed set move rebases borrowed key payload pointers");
 }
 
@@ -674,8 +649,7 @@ void TestPackedStringSetPayloadBudgetAndLifetime() {
   const auto oversized = ZipList::FromSortedEntries({
       {RepeatedPacked('x', 300), UnitValue{}},
   });
-  Require(oversized.FindValue(RepeatedPacked('x', 300), std::less<PackedString>()) !=
-              nullptr,
+  Require(oversized.FindValue(RepeatedPacked('x', 300), std::less<PackedString>()) != nullptr,
           "packed set stores single oversized key");
   Require(!oversized.Full(), "packed set oversized key leaves payload non-full");
   Require(!oversized.CanInsert(Ps("small"), UnitValue{}),
@@ -693,8 +667,7 @@ void TestPackedStringSetPayloadBudgetAndLifetime() {
   });
   const auto insert_blocks =
       split_base.SplitWithInsertedBlocks(1, RepeatedPacked('b', 300), UnitValue{});
-  RequireEqual(insert_blocks.size(), std::size_t{3},
-               "packed set split isolates oversized insert");
+  RequireEqual(insert_blocks.size(), std::size_t{3}, "packed set split isolates oversized insert");
   Require(insert_blocks[0].FrontKey() == Ps("a"), "packed set first split block key");
   Require(insert_blocks[1].FrontKey() == RepeatedPacked('b', 300),
           "packed set oversized split block key");

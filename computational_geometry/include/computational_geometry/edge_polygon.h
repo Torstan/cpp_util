@@ -11,17 +11,11 @@ struct Interval {
 
   Interval(int s, int e) : start(std::min(s, e)), end(std::max(s, e)) {}
 
-  bool Intersects(const Interval& other) const {
-    return !(end < other.start || other.end < start);
-  }
+  bool Intersects(const Interval& other) const { return !(end < other.start || other.end < start); }
 
-  bool Contains(int val) const {
-    return start <= val && val <= end;
-  }
+  bool Contains(int val) const { return start <= val && val <= end; }
 
-  int Length() const {
-    return end - start;
-  }
+  int Length() const { return end - start; }
 };
 
 inline Position PointLinePosition(const Point& start, const Point& end, const Point& c) {
@@ -73,16 +67,12 @@ class Segment {
     return length_cached_;
   }
 
-  double LengthSquared() const {
-    return (end_ - start_).LengthSquared();
-  }
+  double LengthSquared() const { return (end_ - start_).LengthSquared(); }
 
   const Point& Start() const { return start_; }
   const Point& End() const { return end_; }
 
-  Point MidPoint() const {
-    return (start_ + end_) * 0.5;
-  }
+  Point MidPoint() const { return (start_ + end_) * 0.5; }
 
   double DistanceToLine(const Point& point) const {
     const double area = std::abs((point - start_).Cross(end_ - start_));
@@ -205,9 +195,7 @@ inline double SignedArea(const std::vector<Point>& polygon) {
   return area * 0.5;
 }
 
-inline double Area(const std::vector<Point>& polygon) {
-  return std::abs(SignedArea(polygon));
-}
+inline double Area(const std::vector<Point>& polygon) { return std::abs(SignedArea(polygon)); }
 
 class Polygon {
  private:

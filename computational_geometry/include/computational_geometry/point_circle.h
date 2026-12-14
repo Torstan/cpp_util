@@ -50,13 +50,10 @@ struct Point {
     return result;
   }
 
-  bool operator<(const Point& other) const {
-    return x < other.x || (x == other.x && y < other.y);
-  }
+  bool operator<(const Point& other) const { return x < other.x || (x == other.x && y < other.y); }
 
   bool operator==(const Point& other) const {
-    return std::abs(x - other.x) < config::kEpsilon &&
-           std::abs(y - other.y) < config::kEpsilon;
+    return std::abs(x - other.x) < config::kEpsilon && std::abs(y - other.y) < config::kEpsilon;
   }
 
   double Dot(const Point& other) const { return x * other.x + y * other.y; }
@@ -145,9 +142,9 @@ inline void FindMinimumEnclosingCircleWithTwoBoundaryPoints(
   circle = tmp_circle;
 }
 
-inline void FindMinimumEnclosingCircleWithBoundaryPoint(
-    std::vector<Point>::const_iterator begin, std::vector<Point>::const_iterator end,
-    const Point& with_point, Circle& circle) {
+inline void FindMinimumEnclosingCircleWithBoundaryPoint(std::vector<Point>::const_iterator begin,
+                                                        std::vector<Point>::const_iterator end,
+                                                        const Point& with_point, Circle& circle) {
   Circle tmp_circle(*begin, with_point);
   for (auto it = begin + 1; it != end; ++it) {
     if (!tmp_circle.Contains(*it)) {
@@ -179,10 +176,10 @@ inline bool FindMinimumEnclosingCircle(std::vector<Point>& points, Circle& circl
 inline bool CheckMinimumEnclosingCircle(const std::vector<Point>& points, const Circle& circle) {
   for (const auto& p : points) {
     if (circle.OnBoundary(p)) {
-      std::cout << "Point (" << p.x << ", " << p.y << ") is on the circle boundary" << std::endl;
+      std::cout << "Point (" << p.x << ", " << p.y << ") is on the circle boundary\n";
     }
     if (!circle.Contains(p)) {
-      std::cout << "Point (" << p.x << ", " << p.y << ") is outside the circle" << std::endl;
+      std::cout << "Point (" << p.x << ", " << p.y << ") is outside the circle\n";
       return false;
     }
   }

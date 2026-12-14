@@ -42,25 +42,25 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
-
 #include <vector>
 
 namespace gsl_p {
 
-template <typename T> class dyn_array {
-public:
+template <typename T>
+class dyn_array {
+ public:
   explicit dyn_array(std::size_t n) : data_(n) {}
 
-  T &operator[](std::size_t i) { return data_[i]; }
-  const T &operator[](std::size_t i) const { return data_[i]; }
+  T& operator[](std::size_t i) { return data_[i]; }
+  const T& operator[](std::size_t i) const { return data_[i]; }
 
   std::size_t size() const { return data_.size(); }
 
-private:
+ private:
   std::vector<T> data_;
 };
 
-} // namespace gsl_p
+}  // namespace gsl_p
 
 namespace dvyukov {
 
@@ -71,8 +71,9 @@ namespace dvyukov {
  * returned items within it as a single thread can block progression
  * of the queue.
  */
-template <typename T> class mpmc_bounded_queue {
-public:
+template <typename T>
+class mpmc_bounded_queue {
+ public:
   /**
    * Constructs a bounded multi-producer, multi-consumer queue
    *
@@ -81,9 +82,7 @@ public:
    *
    * @param buffer_size Number of spaces available in the queue.
    */
-  mpmc_bounded_queue(size_t buffer_size)
-      : buffer_(buffer_size), buffer_mask_(buffer_size - 1) {
-
+  mpmc_bounded_queue(size_t buffer_size) : buffer_(buffer_size), buffer_mask_(buffer_size - 1) {
     assert((buffer_size >= 2) && ((buffer_size & (buffer_size - 1)) == 0));
     for (size_t i = 0; i != buffer_size; i += 1) {
       buffer_[i].sequence_.store(i, std::memory_order_relaxed);
@@ -99,16 +98,15 @@ public:
    * @return false if the queue was full (and enqueing failed),
    *         true otherwise
    */
-  bool enqueue(const T &data) {
-    cell_t *cell;
+  bool enqueue(const T& data) {
+    cell_t* cell;
     size_t pos = enqueue_pos_.load(std::memory_order_relaxed);
     for (;;) {
       cell = &buffer_[pos & buffer_mask_];
       size_t seq = cell->sequence_.load(std::memory_order_acquire);
       intptr_t dif = (intptr_t)seq - (intptr_t)pos;
       if (dif == 0) {
-        if (enqueue_pos_.compare_exchange_weak(pos, pos + 1,
-                                               std::memory_order_relaxed)) {
+        if (enqueue_pos_.compare_exchange_weak(pos, pos + 1, std::memory_order_relaxed)) {
           break;
         }
       } else if (dif < 0) {
@@ -131,16 +129,15 @@ public:
    * @return false if the queue was empty (and dequeuing failed),
    *         true if successful
    */
-  bool dequeue(T &data) {
-    cell_t *cell;
+  bool dequeue(T& data) {
+    cell_t* cell;
     size_t pos = dequeue_pos_.load(std::memory_order_relaxed);
     for (;;) {
       cell = &buffer_[pos & buffer_mask_];
       size_t seq = cell->sequence_.load(std::memory_order_acquire);
       intptr_t dif = (intptr_t)seq - (intptr_t)(pos + 1);
       if (dif == 0) {
-        if (dequeue_pos_.compare_exchange_weak(pos, pos + 1,
-                                               std::memory_order_relaxed)) {
+        if (dequeue_pos_.compare_exchange_weak(pos, pos + 1, std::memory_order_relaxed)) {
           break;
         }
       } else if (dif < 0) {
@@ -156,7 +153,7 @@ public:
     return true;
   }
 
-private:
+ private:
   struct cell_t {
     std::atomic<size_t> sequence_;
     T data_;
@@ -169,7 +166,7 @@ private:
   alignas(cacheline_size) std::atomic<size_t> enqueue_pos_;
   alignas(cacheline_size) std::atomic<size_t> dequeue_pos_;
 
-  mpmc_bounded_queue(mpmc_bounded_queue const &) = delete;
-  mpmc_bounded_queue &operator=(mpmc_bounded_queue const &) = delete;
+  mpmc_bounded_queue(mpmc_bounded_queue const&) = delete;
+  mpmc_bounded_queue& operator=(mpmc_bounded_queue const&) = delete;
 };
-} // namespace dvyukov
+}  // namespace dvyukov

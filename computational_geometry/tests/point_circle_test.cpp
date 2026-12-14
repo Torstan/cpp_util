@@ -1,8 +1,9 @@
+#include "computational_geometry/point_circle.h"
+
 #include <cmath>
 #include <iostream>
 #include <vector>
 
-#include "computational_geometry/point_circle.h"
 #include "test_utils.h"
 
 namespace cg = computational_geometry;
@@ -10,7 +11,7 @@ namespace cg = computational_geometry;
 using namespace std;
 
 void TestPoint() {
-  cout << "\n=== 测试cg::Point类 ===" << endl;
+  cout << "\n=== 测试cg::Point类 ===" << '\n';
 
   cg::Point p1(3.0, 4.0);
   AssertEqual(p1.X(), 3.0, 1e-9, "cg::Point X坐标");
@@ -72,7 +73,7 @@ void TestPoint() {
 }
 
 void TestCircle() {
-  cout << "\n=== 测试cg::Circle类 ===" << endl;
+  cout << "\n=== 测试cg::Circle类 ===" << '\n';
 
   cg::Circle c1(cg::Point(0, 0), 5.0);
   AssertEqual(c1.center.X(), 0.0, 1e-9, "cg::Circle中心X");
@@ -101,7 +102,7 @@ void TestCircle() {
 }
 
 void TestCollinear() {
-  cout << "\n=== 测试共线性检查 ===" << endl;
+  cout << "\n=== 测试共线性检查 ===" << '\n';
 
   cg::Point a(0, 0);
   cg::Point b(1, 1);
@@ -123,7 +124,7 @@ void TestCollinear() {
 }
 
 void TestFindMinimumEnclosingCircleThroughThreePoints() {
-  cout << "\n=== 测试三点定圆 ===" << endl;
+  cout << "\n=== 测试三点定圆 ===" << '\n';
 
   try {
     cg::Point p1(0, 0);
@@ -145,20 +146,21 @@ void TestFindMinimumEnclosingCircleThroughThreePoints() {
 
     bool exception_thrown = false;
     try {
-      cg::Circle invalid_circle = cg::FindMinimumEnclosingCircleThroughThreePoints(col1, col2, col3);
+      cg::Circle invalid_circle =
+          cg::FindMinimumEnclosingCircleThroughThreePoints(col1, col2, col3);
       (void)invalid_circle;
     } catch (const cg::GeometryException&) {
       exception_thrown = true;
     }
     AssertTrue(exception_thrown, "共线点抛出异常");
   } catch (const exception& e) {
-    cerr << "三点定圆测试异常: " << e.what() << endl;
+    cerr << "三点定圆测试异常: " << e.what() << '\n';
     exit(1);
   }
 }
 
 void TestMinDisc() {
-  cout << "\n=== 测试最小圆覆盖 ===" << endl;
+  cout << "\n=== 测试最小圆覆盖 ===" << '\n';
 
   vector<cg::Point> points1 = {{0, 0}, {2, 0}, {1, 2}};
   cg::Circle circle1;
@@ -201,10 +203,10 @@ int main() {
     TestCollinear();
     TestFindMinimumEnclosingCircleThroughThreePoints();
     TestMinDisc();
-    cout << "\npoint_circle_test 通过" << endl;
+    cout << "\npoint_circle_test 通过" << '\n';
     return 0;
   } catch (const exception& e) {
-    cerr << "point_circle_test 异常: " << e.what() << endl;
+    cerr << "point_circle_test 异常: " << e.what() << '\n';
     return 1;
   }
 }

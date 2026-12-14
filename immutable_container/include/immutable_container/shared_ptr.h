@@ -19,6 +19,8 @@ class SharedPtr {
     return result;
   }
 
+  // Intrusive refcount copy; CSA false positive across flexible tail arrays / templates.
+  // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDelete,clang-analyzer-security.ArrayBound)
   SharedPtr(const SharedPtr& other) : ptr_(other.ptr_) { Retain(ptr_); }
 
   SharedPtr(SharedPtr&& other) noexcept : ptr_(other.ptr_) { other.ptr_ = nullptr; }
@@ -26,7 +28,7 @@ class SharedPtr {
   ~SharedPtr() { ReleaseCurrent(); }
 
   SharedPtr& operator=(const SharedPtr& other) {
-    if (ptr_ == other.ptr_) {
+    if (this == &other || ptr_ == other.ptr_) {
       return *this;
     }
     T* next = other.ptr_;
@@ -49,16 +51,22 @@ class SharedPtr {
     return *this;
   }
 
+  // Placement-new tagged union false positive in Clang Static Analyzer.
+  // NOLINTNEXTLINE(clang-analyzer-core.uninitialized.UndefReturn)
   T* get() const { return ptr_; }
 
   T& operator*() const { return *ptr_; }
 
+  // Placement-new tagged union false positive in Clang Static Analyzer.
+  // NOLINTNEXTLINE(clang-analyzer-core.uninitialized.UndefReturn,clang-analyzer-cplusplus.NewDelete)
   T* operator->() const { return ptr_; }
 
   bool operator==(std::nullptr_t) const { return ptr_ == nullptr; }
 
   bool operator!=(std::nullptr_t) const { return ptr_ != nullptr; }
 
+  // Placement-new tagged union false positive in Clang Static Analyzer.
+  // NOLINTNEXTLINE(clang-analyzer-core.UndefinedBinaryOperatorResult)
   explicit operator bool() const { return ptr_ != nullptr; }
 
  private:

@@ -1,7 +1,8 @@
+#include "computational_geometry/edge_polygon.h"
+
 #include <iostream>
 #include <vector>
 
-#include "computational_geometry/edge_polygon.h"
 #include "test_utils.h"
 
 namespace cg = computational_geometry;
@@ -9,7 +10,7 @@ namespace cg = computational_geometry;
 using namespace std;
 
 void TestSegment() {
-  cout << "\n=== 测试cg::Segment类 ===" << endl;
+  cout << "\n=== 测试cg::Segment类 ===" << '\n';
 
   cg::Point start(0, 0);
   cg::Point end(3, 4);
@@ -75,7 +76,7 @@ void TestSegment() {
 }
 
 void TestConvexHull() {
-  cout << "\n=== 测试凸包算法 ===" << endl;
+  cout << "\n=== 测试凸包算法 ===" << '\n';
 
   vector<cg::Point> points1 = {{0, 0}, {2, 0}, {2, 2}, {0, 2}};
   auto hull1_input = points1;
@@ -104,7 +105,7 @@ void TestConvexHull() {
 }
 
 void TestPolygon() {
-  cout << "\n=== 测试cg::Polygon类 ===" << endl;
+  cout << "\n=== 测试cg::Polygon类 ===" << '\n';
 
   vector<cg::Point> rect_points = {{0, 0}, {2, 0}, {2, 1}, {0, 1}};
   cg::Polygon rect(rect_points);
@@ -137,7 +138,7 @@ void TestPolygon() {
 }
 
 void TestPosition() {
-  cout << "\n=== 测试位置判断 ===" << endl;
+  cout << "\n=== 测试位置判断 ===" << '\n';
 
   cg::Point start(0, 0);
   cg::Point end(2, 2);
@@ -165,10 +166,10 @@ int main() {
     TestConvexHull();
     TestPolygon();
     TestPosition();
-    cout << "\nedge_polygon_test 通过" << endl;
+    cout << "\nedge_polygon_test 通过" << '\n';
     return 0;
   } catch (const exception& e) {
-    cerr << "edge_polygon_test 异常: " << e.what() << endl;
+    cerr << "edge_polygon_test 异常: " << e.what() << '\n';
     return 1;
   }
 }

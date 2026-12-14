@@ -94,10 +94,9 @@ class KdTree {
     const int axis = depth % K;
     const int mid = start + (end - start) / 2;
 
-    std::nth_element(points.begin() + start, points.begin() + mid, points.begin() + end,
-                     [axis](const KdPoint<T, K>& a, const KdPoint<T, K>& b) {
-                       return a[axis] < b[axis];
-                     });
+    std::nth_element(
+        points.begin() + start, points.begin() + mid, points.begin() + end,
+        [axis](const KdPoint<T, K>& a, const KdPoint<T, K>& b) { return a[axis] < b[axis]; });
 
     auto node = std::make_unique<Node>(points[mid], axis);
     node->left = BuildTree(points, start, mid, depth + 1);
@@ -176,8 +175,8 @@ class KdTree {
     }
   }
 
-  void KNearestNeighborsRecursive(
-      const Node* node, const KdPoint<T, K>& query, int k, int depth, DistPointQueue& pq) const {
+  void KNearestNeighborsRecursive(const Node* node, const KdPoint<T, K>& query, int k, int depth,
+                                  DistPointQueue& pq) const {
     (void)depth;
     if (!node) {
       return;

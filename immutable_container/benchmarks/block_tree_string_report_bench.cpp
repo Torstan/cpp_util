@@ -42,8 +42,8 @@ template <typename Tree, typename = void>
 struct HasDebugStatsForTest : std::false_type {};
 
 template <typename Tree>
-struct HasDebugStatsForTest<
-    Tree, std::void_t<decltype(std::declval<const Tree&>().DebugStatsForTest())>>
+struct HasDebugStatsForTest<Tree,
+                            std::void_t<decltype(std::declval<const Tree&>().DebugStatsForTest())>>
     : std::true_type {};
 
 std::string MakeStringKey(std::size_t index, std::size_t key_bytes) {
@@ -108,6 +108,8 @@ std::vector<std::size_t> MakeIndexes(std::size_t size, const std::string& patter
     indexes.push_back(i);
   }
   if (pattern == "random") {
+    // Deterministic benchmark seed.
+    // NOLINTNEXTLINE(bugprone-random-generator-seed)
     std::mt19937 rng(0x5eed1234);
     std::shuffle(indexes.begin(), indexes.end(), rng);
   }
@@ -148,16 +150,15 @@ Map BuildMapInsertLoop(const std::vector<std::size_t>& indexes, std::size_t key_
     map = *next;
   }
   if (map.Size() != indexes.size()) {
-    std::cerr << "map size mismatch: expected " << indexes.size() << " got " << map.Size()
-              << "\n";
+    std::cerr << "map size mismatch: expected " << indexes.size() << " got " << map.Size() << "\n";
     std::exit(2);
   }
   return map;
 }
 
 template <typename Map, typename Text>
-Map BuildMapBulkFromEntries(const std::vector<std::size_t>& indexes,
-                            std::size_t key_bytes, std::size_t value_bytes) {
+Map BuildMapBulkFromEntries(const std::vector<std::size_t>& indexes, std::size_t key_bytes,
+                            std::size_t value_bytes) {
   std::vector<std::pair<Text, Text>> entries;
   entries.reserve(indexes.size());
   for (std::size_t index : indexes) {
@@ -171,8 +172,7 @@ Map BuildMapBulkFromEntries(const std::vector<std::size_t>& indexes,
     std::exit(2);
   }
   if (map->Size() != indexes.size()) {
-    std::cerr << "map size mismatch: expected " << indexes.size() << " got "
-              << map->Size() << "\n";
+    std::cerr << "map size mismatch: expected " << indexes.size() << " got " << map->Size() << "\n";
     std::exit(2);
   }
   return *map;
@@ -191,8 +191,7 @@ Map BuildInt32MapInsertLoop(const std::vector<std::size_t>& indexes) {
     map = *next;
   }
   if (map.Size() != indexes.size()) {
-    std::cerr << "map size mismatch: expected " << indexes.size() << " got " << map.Size()
-              << "\n";
+    std::cerr << "map size mismatch: expected " << indexes.size() << " got " << map.Size() << "\n";
     std::exit(2);
   }
   return map;
@@ -213,16 +212,14 @@ Map BuildInt32MapBulkFromEntries(const std::vector<std::size_t>& indexes) {
     std::exit(2);
   }
   if (map->Size() != indexes.size()) {
-    std::cerr << "map size mismatch: expected " << indexes.size() << " got "
-              << map->Size() << "\n";
+    std::cerr << "map size mismatch: expected " << indexes.size() << " got " << map->Size() << "\n";
     std::exit(2);
   }
   return *map;
 }
 
 template <typename Set, typename Text>
-Set BuildSetInsertLoop(const std::vector<std::size_t>& indexes,
-                       std::size_t key_bytes) {
+Set BuildSetInsertLoop(const std::vector<std::size_t>& indexes, std::size_t key_bytes) {
   Set set;
   for (std::size_t index : indexes) {
     std::optional<Set> next = set.Insert(MakeText<Text>(MakeStringKey(index, key_bytes)));
@@ -233,16 +230,14 @@ Set BuildSetInsertLoop(const std::vector<std::size_t>& indexes,
     set = *next;
   }
   if (set.Size() != indexes.size()) {
-    std::cerr << "set size mismatch: expected " << indexes.size() << " got " << set.Size()
-              << "\n";
+    std::cerr << "set size mismatch: expected " << indexes.size() << " got " << set.Size() << "\n";
     std::exit(2);
   }
   return set;
 }
 
 template <typename Set, typename Text>
-Set BuildSetBulkFromKeys(const std::vector<std::size_t>& indexes,
-                         std::size_t key_bytes) {
+Set BuildSetBulkFromKeys(const std::vector<std::size_t>& indexes, std::size_t key_bytes) {
   std::vector<Text> keys;
   keys.reserve(indexes.size());
   for (std::size_t index : indexes) {
@@ -251,22 +246,22 @@ Set BuildSetBulkFromKeys(const std::vector<std::size_t>& indexes,
 
   Set set = Set::FromKeys(std::move(keys));
   if (set.Size() != indexes.size()) {
-    std::cerr << "set size mismatch: expected " << indexes.size() << " got "
-              << set.Size() << "\n";
+    std::cerr << "set size mismatch: expected " << indexes.size() << " got " << set.Size() << "\n";
     std::exit(2);
   }
   return set;
 }
 
 [[maybe_unused]] void PrintEnvRow() {
-  std::cout << "env,benchmark=immutable_tree_vs_block_tree_string,allocator=jemalloc"
-            << ",api=ImtMap|ImtSet,key_types=std::string|PackedString"
-            << "|int32,value_types=std::string|PackedString|int32,key_bytes=32|64|4"
-            << ",value_bytes=64|128|256|1024|4,set_value_bytes=0"
-            << ",key_pattern=key_<zero-padded-index>,value_pattern=value_<zero-padded-index>_<letters>"
-            << ",sizes=1|10|100|1000|10000|100000"
-            << ",patterns=sorted|random"
-            << ",build_modes=sorted:bulk_from_entries|random:insert_loop\n";
+  std::cout
+      << "env,benchmark=immutable_tree_vs_block_tree_string,allocator=jemalloc"
+      << ",api=ImtMap|ImtSet,key_types=std::string|PackedString"
+      << "|int32,value_types=std::string|PackedString|int32,key_bytes=32|64|4"
+      << ",value_bytes=64|128|256|1024|4,set_value_bytes=0"
+      << ",key_pattern=key_<zero-padded-index>,value_pattern=value_<zero-padded-index>_<letters>"
+      << ",sizes=1|10|100|1000|10000|100000"
+      << ",patterns=sorted|random"
+      << ",build_modes=sorted:bulk_from_entries|random:insert_loop\n";
 }
 
 void PrintDebugStatsBlanks(std::ostream& os) {
@@ -274,8 +269,8 @@ void PrintDebugStatsBlanks(std::ostream& os) {
 }
 
 template <typename Tree>
-typename std::enable_if<HasDebugStatsForTest<Tree>::value>::type PrintDebugStats(
-    const Tree& tree, std::ostream& os) {
+typename std::enable_if<HasDebugStatsForTest<Tree>::value>::type PrintDebugStats(const Tree& tree,
+                                                                                 std::ostream& os) {
   const auto stats = tree.DebugStatsForTest();
   os << ",nodes=" << stats.node_count << ",zip_lists=" << stats.zip_list_count
      << ",entries=" << stats.entry_count << ",entry_capacity=" << stats.entry_capacity
@@ -291,8 +286,7 @@ typename std::enable_if<!HasDebugStatsForTest<Tree>::value>::type PrintDebugStat
 
 void PrintMemoryFields(const JemallocStats& start, const JemallocStats& after_build) {
   std::cout << ",allocated_start=" << start.allocated
-            << ",allocated_after_build=" << after_build.allocated
-            << ",allocated_delta="
+            << ",allocated_after_build=" << after_build.allocated << ",allocated_delta="
             << static_cast<std::int64_t>(after_build.allocated) -
                    static_cast<std::int64_t>(start.allocated)
             << ",active_start=" << start.active << ",active_after_build=" << after_build.active
@@ -300,8 +294,7 @@ void PrintMemoryFields(const JemallocStats& start, const JemallocStats& after_bu
             << static_cast<std::int64_t>(after_build.active) -
                    static_cast<std::int64_t>(start.active)
             << ",resident_start=" << start.resident
-            << ",resident_after_build=" << after_build.resident
-            << ",resident_delta="
+            << ",resident_after_build=" << after_build.resident << ",resident_delta="
             << static_cast<std::int64_t>(after_build.resident) -
                    static_cast<std::int64_t>(start.resident);
 }
@@ -339,9 +332,9 @@ void RunCase(const std::string& name, const std::string& pattern, std::size_t si
     std::optional<Map> duplicate = map.Insert(MakeText<Text>(MakeStringKey(0, key_bytes)),
                                               MakeText<Text>(MakeStringValue(0, value_bytes)));
     if (duplicate.has_value()) {
-      std::cerr << "duplicate string insert accepted for name=" << name
-                << ",pattern=" << pattern << ",size=" << size
-                << ",key_bytes=" << key_bytes << ",value_bytes=" << value_bytes << "\n";
+      std::cerr << "duplicate string insert accepted for name=" << name << ",pattern=" << pattern
+                << ",size=" << size << ",key_bytes=" << key_bytes << ",value_bytes=" << value_bytes
+                << "\n";
       std::exit(2);
     }
   }
@@ -429,10 +422,9 @@ void RunCase(const std::string& name, const std::string& pattern, std::size_t si
   std::cout << "case,name=" << name << ",pattern=" << pattern << ",size=" << size
             << ",key_bytes=" << key_bytes << ",value_bytes=" << value_bytes
             << ",repetitions=" << repetitions << ",height=" << map.Height()
-            << ",build_mode=" << build_mode
-            << ",build_us=" << build_us << ",hit_contains_us=" << hit_contains_us
-            << ",miss_contains_us=" << miss_contains_us << ",find_hit_us=" << find_hit_us
-            << ",find_miss_us=" << find_miss_us
+            << ",build_mode=" << build_mode << ",build_us=" << build_us
+            << ",hit_contains_us=" << hit_contains_us << ",miss_contains_us=" << miss_contains_us
+            << ",find_hit_us=" << find_hit_us << ",find_miss_us=" << find_miss_us
             << ",find_hit_value_size_us=" << find_hit_value_size_us
             << ",find_hit_value_scan_us=" << find_hit_value_scan_us
             << ",to_vector_us=" << to_vector_us;
@@ -445,8 +437,7 @@ template <typename Map>
 void RunInt32Case(const std::string& name, const std::string& pattern, std::size_t size,
                   std::size_t key_bytes, std::size_t value_bytes) {
   if (key_bytes != sizeof(std::int32_t) || value_bytes != sizeof(std::int32_t)) {
-    std::cerr << "int32 benchmark requires key_bytes=4,value_bytes=4 for name: " << name
-              << "\n";
+    std::cerr << "int32 benchmark requires key_bytes=4,value_bytes=4 for name: " << name << "\n";
     std::exit(2);
   }
 
@@ -479,9 +470,9 @@ void RunInt32Case(const std::string& name, const std::string& pattern, std::size
   if (size != 0) {
     std::optional<Map> duplicate = map.Insert(0, 0);
     if (duplicate.has_value()) {
-      std::cerr << "duplicate int32 insert accepted for name=" << name
-                << ",pattern=" << pattern << ",size=" << size
-                << ",key_bytes=" << key_bytes << ",value_bytes=" << value_bytes << "\n";
+      std::cerr << "duplicate int32 insert accepted for name=" << name << ",pattern=" << pattern
+                << ",size=" << size << ",key_bytes=" << key_bytes << ",value_bytes=" << value_bytes
+                << "\n";
       std::exit(2);
     }
   }
@@ -569,10 +560,9 @@ void RunInt32Case(const std::string& name, const std::string& pattern, std::size
   std::cout << "case,name=" << name << ",pattern=" << pattern << ",size=" << size
             << ",key_bytes=" << key_bytes << ",value_bytes=" << value_bytes
             << ",repetitions=" << repetitions << ",height=" << map.Height()
-            << ",build_mode=" << build_mode
-            << ",build_us=" << build_us << ",hit_contains_us=" << hit_contains_us
-            << ",miss_contains_us=" << miss_contains_us << ",find_hit_us=" << find_hit_us
-            << ",find_miss_us=" << find_miss_us
+            << ",build_mode=" << build_mode << ",build_us=" << build_us
+            << ",hit_contains_us=" << hit_contains_us << ",miss_contains_us=" << miss_contains_us
+            << ",find_hit_us=" << find_hit_us << ",find_miss_us=" << find_miss_us
             << ",find_hit_value_size_us=" << find_hit_value_size_us
             << ",find_hit_value_scan_us=" << find_hit_value_scan_us
             << ",to_vector_us=" << to_vector_us;
@@ -652,18 +642,16 @@ void RunSetCase(const std::string& name, const std::string& pattern, std::size_t
   std::cout << "case,name=" << name << ",pattern=" << pattern << ",size=" << size
             << ",key_bytes=" << key_bytes << ",value_bytes=0"
             << ",repetitions=" << repetitions << ",height=" << set.Height()
-            << ",build_mode=" << build_mode
-            << ",build_us=" << build_us << ",hit_contains_us=" << hit_contains_us
-            << ",miss_contains_us=" << miss_contains_us << ",to_vector_us=" << to_vector_us;
+            << ",build_mode=" << build_mode << ",build_us=" << build_us
+            << ",hit_contains_us=" << hit_contains_us << ",miss_contains_us=" << miss_contains_us
+            << ",to_vector_us=" << to_vector_us;
   PrintMemoryFields(start_stats, after_build_stats);
   PrintDebugStats(set, std::cout);
   std::cout << "\n";
 }
 
 #ifdef IMMUTABLE_CONTAINER_USE_JEMALLOC
-void FlushJemallocThreadCache() {
-  mallctl("thread.tcache.flush", nullptr, nullptr, nullptr, 0);
-}
+void FlushJemallocThreadCache() { mallctl("thread.tcache.flush", nullptr, nullptr, nullptr, 0); }
 
 void RefreshJemallocEpoch() {
   std::uint64_t epoch = 1;
@@ -715,8 +703,7 @@ bool ParseUnsigned(const std::string& text, T* value) {
 }
 
 void PrintUsage(const char* program) {
-  std::cerr << "usage: " << program
-            << " --env | --name NAME --pattern PATTERN --size N"
+  std::cerr << "usage: " << program << " --env | --name NAME --pattern PATTERN --size N"
             << " --key-bytes N --value-bytes N\n";
 }
 
@@ -730,18 +717,18 @@ void RunNamedCase(const std::string& name, const std::string& pattern, std::size
   if (name == "map_block_tree_2048_std_string") {
     using BlockTree =
         immutable_container::ImmutableBlockTree<std::string, std::string, std::less<std::string>,
-                                               immutable_container::NonAtomicRefCount, 2048>;
+                                                immutable_container::NonAtomicRefCount, 2048>;
     using Map = immutable_container::ImtMap<std::string, std::string, std::less<std::string>,
-                                           immutable_container::NonAtomicRefCount, BlockTree>;
+                                            immutable_container::NonAtomicRefCount, BlockTree>;
     RunCase<Map, std::string>(name, pattern, size, key_bytes, value_bytes);
     return;
   }
   if (name == "map_block_tree_4096_std_string") {
     using BlockTree =
         immutable_container::ImmutableBlockTree<std::string, std::string, std::less<std::string>,
-                                               immutable_container::NonAtomicRefCount, 4096>;
+                                                immutable_container::NonAtomicRefCount, 4096>;
     using Map = immutable_container::ImtMap<std::string, std::string, std::less<std::string>,
-                                           immutable_container::NonAtomicRefCount, BlockTree>;
+                                            immutable_container::NonAtomicRefCount, BlockTree>;
     RunCase<Map, std::string>(name, pattern, size, key_bytes, value_bytes);
     return;
   }
@@ -755,9 +742,9 @@ void RunNamedCase(const std::string& name, const std::string& pattern, std::size
     using Text = immutable_container::PackedString;
     using BlockTree =
         immutable_container::ImmutableBlockTree<Text, Text, std::less<Text>,
-                                               immutable_container::NonAtomicRefCount, 2048>;
+                                                immutable_container::NonAtomicRefCount, 2048>;
     using Map = immutable_container::ImtMap<Text, Text, std::less<Text>,
-                                           immutable_container::NonAtomicRefCount, BlockTree>;
+                                            immutable_container::NonAtomicRefCount, BlockTree>;
     RunCase<Map, Text>(name, pattern, size, key_bytes, value_bytes);
     return;
   }
@@ -765,9 +752,9 @@ void RunNamedCase(const std::string& name, const std::string& pattern, std::size
     using Text = immutable_container::PackedString;
     using BlockTree =
         immutable_container::ImmutableBlockTree<Text, Text, std::less<Text>,
-                                               immutable_container::NonAtomicRefCount, 4096>;
+                                                immutable_container::NonAtomicRefCount, 4096>;
     using Map = immutable_container::ImtMap<Text, Text, std::less<Text>,
-                                           immutable_container::NonAtomicRefCount, BlockTree>;
+                                            immutable_container::NonAtomicRefCount, BlockTree>;
     RunCase<Map, Text>(name, pattern, size, key_bytes, value_bytes);
     return;
   }
@@ -778,23 +765,19 @@ void RunNamedCase(const std::string& name, const std::string& pattern, std::size
   }
   if (name == "map_block_tree_2048_int32") {
     using BlockTree =
-        immutable_container::ImmutableBlockTree<std::int32_t, std::int32_t,
-                                               std::less<std::int32_t>,
-                                               immutable_container::NonAtomicRefCount, 2048>;
-    using Map = immutable_container::ImtMap<std::int32_t, std::int32_t,
-                                           std::less<std::int32_t>,
-                                           immutable_container::NonAtomicRefCount, BlockTree>;
+        immutable_container::ImmutableBlockTree<std::int32_t, std::int32_t, std::less<std::int32_t>,
+                                                immutable_container::NonAtomicRefCount, 2048>;
+    using Map = immutable_container::ImtMap<std::int32_t, std::int32_t, std::less<std::int32_t>,
+                                            immutable_container::NonAtomicRefCount, BlockTree>;
     RunInt32Case<Map>(name, pattern, size, key_bytes, value_bytes);
     return;
   }
   if (name == "map_block_tree_4096_int32") {
     using BlockTree =
-        immutable_container::ImmutableBlockTree<std::int32_t, std::int32_t,
-                                               std::less<std::int32_t>,
-                                               immutable_container::NonAtomicRefCount, 4096>;
-    using Map = immutable_container::ImtMap<std::int32_t, std::int32_t,
-                                           std::less<std::int32_t>,
-                                           immutable_container::NonAtomicRefCount, BlockTree>;
+        immutable_container::ImmutableBlockTree<std::int32_t, std::int32_t, std::less<std::int32_t>,
+                                                immutable_container::NonAtomicRefCount, 4096>;
+    using Map = immutable_container::ImtMap<std::int32_t, std::int32_t, std::less<std::int32_t>,
+                                            immutable_container::NonAtomicRefCount, BlockTree>;
     RunInt32Case<Map>(name, pattern, size, key_bytes, value_bytes);
     return;
   }
@@ -814,11 +797,12 @@ void RunNamedCase(const std::string& name, const std::string& pattern, std::size
       std::exit(2);
     }
     using Text = immutable_container::PackedString;
-    using BlockTree = immutable_container::ImmutableBlockTree<
-        Text, immutable_container::UnitValue, std::less<Text>,
-        immutable_container::NonAtomicRefCount, 4096>;
+    using BlockTree =
+        immutable_container::ImmutableBlockTree<Text, immutable_container::UnitValue,
+                                                std::less<Text>,
+                                                immutable_container::NonAtomicRefCount, 4096>;
     using Set = immutable_container::ImtSet<Text, std::less<Text>,
-                                           immutable_container::NonAtomicRefCount, BlockTree>;
+                                            immutable_container::NonAtomicRefCount, BlockTree>;
     RunSetCase<Set, Text>(name, pattern, size, key_bytes);
     return;
   }
@@ -830,6 +814,8 @@ void RunNamedCase(const std::string& name, const std::string& pattern, std::size
 
 int main(int argc, char** argv) {
 #ifndef IMMUTABLE_CONTAINER_USE_JEMALLOC
+  (void)argc;
+  (void)argv;
   std::cerr << "block_tree_string_report_bench requires IMMUTABLE_CONTAINER_USE_JEMALLOC\n";
   return 2;
 #else

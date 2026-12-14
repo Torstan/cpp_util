@@ -33,8 +33,7 @@ class AdaptiveStorage {
       std::is_nothrow_move_assignable_v<Comp> && std::is_nothrow_move_constructible_v<Comp>;
 
   AdaptiveStorage() = default;
-  AdaptiveStorage(BlockPtr block, Comp comp)
-      : kind_and_comp_(Kind::kEmpty, std::move(comp)) {
+  AdaptiveStorage(BlockPtr block, Comp comp) : kind_and_comp_(Kind::kEmpty, std::move(comp)) {
     if (block) {
       ::new (&storage_.block) BlockPtr(std::move(block));
       std::get<0>(kind_and_comp_) = Kind::kCompact;
@@ -43,15 +42,12 @@ class AdaptiveStorage {
   AdaptiveStorage(Tree&& tree, const Comp& comp) : kind_and_comp_(Kind::kTree, comp) {
     ::new (&storage_.tree) Tree(std::move(tree));
   }
-  AdaptiveStorage(const AdaptiveStorage& other)
-      : kind_and_comp_(Kind::kEmpty, other.Compare()) {
+  AdaptiveStorage(const AdaptiveStorage& other) : kind_and_comp_(Kind::kEmpty, other.Compare()) {
     InitStorage(other);
   }
-  AdaptiveStorage(AdaptiveStorage&& other)
-      noexcept(std::is_nothrow_move_constructible_v<Comp>)
+  AdaptiveStorage(AdaptiveStorage&& other) noexcept(std::is_nothrow_move_constructible_v<Comp>)
       : kind_and_comp_(Kind::kEmpty, std::move(std::get<1>(other.kind_and_comp_))) {
-    InitStorage(std::move(other));
-    other.Clear();
+    MoveStorageFrom(&other);
   }
   ~AdaptiveStorage() { Clear(); }
 
@@ -60,14 +56,13 @@ class AdaptiveStorage {
     AdaptiveStorage copy(other);
     Clear();
     std::get<1>(kind_and_comp_) = copy.Compare();
-    InitStorage(std::move(copy));
+    MoveStorageFrom(&copy);
   }
   void AssignMove(AdaptiveStorage&& other) noexcept(kNothrowMoveAssign) {
     if (this == &other) return;
     Clear();
     std::get<1>(kind_and_comp_) = std::move(std::get<1>(other.kind_and_comp_));
-    InitStorage(std::move(other));
-    other.Clear();
+    MoveStorageFrom(&other);
   }
 
   // Empty has no active union member. Publish the tag after constructing
@@ -82,10 +77,16 @@ class AdaptiveStorage {
     }
     std::get<0>(kind_and_comp_) = kind;
   }
+  void MoveStorageFrom(AdaptiveStorage* other) noexcept {
+    InitStorage(std::move(*other));
+    other->Clear();
+  }
   void Clear() noexcept {
     auto& kind = std::get<0>(kind_and_comp_);
-    if (kind == Kind::kCompact) storage_.block.~BlockPtr();
-    else if (kind == Kind::kTree) storage_.tree.~Tree();
+    if (kind == Kind::kCompact)
+      storage_.block.~BlockPtr();
+    else if (kind == Kind::kTree)
+      storage_.tree.~Tree();
     kind = Kind::kEmpty;
   }
   const Tree* Avl() const {
@@ -160,16 +161,15 @@ class AdaptiveImmutableTree
     : private detail::AdaptiveMoveAssign<
           detail::AdaptiveCopyAssign<
               detail::AdaptiveStorage<
-                  CompactBlock<
-                      Key, Value, RefCountPolicy,
-                      std::conditional_t<(Policy::kMaxBytes <= UINT16_MAX), std::uint16_t,
-                                         std::uint32_t>>,
+                  CompactBlock<Key, Value, RefCountPolicy,
+                               std::conditional_t<(Policy::kMaxBytes <= UINT16_MAX), std::uint16_t,
+                                                  std::uint32_t>>,
                   ImmutableTree<Key, Value, Comp, RefCountPolicy>, Comp>,
               std::is_copy_assignable_v<Comp>>,
           std::is_move_assignable_v<Comp>> {
   using Tree = ImmutableTree<Key, Value, Comp, RefCountPolicy>;
-  using Offset = std::conditional_t<(Policy::kMaxBytes <= UINT16_MAX), std::uint16_t,
-                                    std::uint32_t>;
+  using Offset =
+      std::conditional_t<(Policy::kMaxBytes <= UINT16_MAX), std::uint16_t, std::uint32_t>;
   using Block = CompactBlock<Key, Value, RefCountPolicy, Offset>;
   using BlockPtr = SharedPtr<const Block>;
   using ViewVal = typename Block::ViewValue;
@@ -179,9 +179,9 @@ class AdaptiveImmutableTree
       detail::AdaptiveCopyAssign<StorageBase, std::is_copy_assignable_v<Comp>>,
       std::is_move_assignable_v<Comp>>;
   using Base::Avl;
-  using Base::Compare;
   using Base::Compact;
-  enum class Op { kInsert, kUpdate, kSet, kErase };
+  using Base::Compare;
+  enum class Op : std::uint8_t { kInsert, kUpdate, kSet, kErase };
 
  public:
   using Entry = std::pair<Key, Value>;
@@ -208,16 +208,16 @@ class AdaptiveImmutableTree
         return AdaptiveImmutableTree(std::move(block), empty.Compare());
       }
     }
-    return AdaptiveImmutableTree(Tree::FromSortedUniqueEntries(std::move(entries),
-                                                               empty.Compare()));
+    return AdaptiveImmutableTree(
+        Tree::FromSortedUniqueEntries(std::move(entries), empty.Compare()));
   }
 
   // entry_at may be called more than once. Its views borrow input storage for
   // this call only. Already ordered unique input is copied straight to its owner.
   template <typename EntryAt>
   static AdaptiveImmutableTree FromEntryViews(std::size_t count, EntryAt entry_at) {
-    static_assert(std::is_same_v<std::decay_t<std::invoke_result_t<EntryAt&, std::size_t>>,
-                                 EntryView>);
+    static_assert(
+        std::is_same_v<std::decay_t<std::invoke_result_t<EntryAt&, std::size_t>>, EntryView>);
     AdaptiveImmutableTree empty;
     if (!count) return empty;
     std::size_t arena = 0;
@@ -279,30 +279,35 @@ class AdaptiveImmutableTree
   }
 
   bool Contains(const Key& key) const {
-    if constexpr (std::is_same_v<Value, PackedString>) return FindView(key).has_value();
-    else return Find(key) != nullptr;
+    if constexpr (std::is_same_v<Value, PackedString>)
+      return FindView(key).has_value();
+    else
+      return Find(key) != nullptr;
   }
 
   template <typename Lookup, typename C = Comp, typename = typename C::is_transparent>
   bool ContainsAs(const Lookup& key) const {
-    if constexpr (std::is_same_v<Value, PackedString>) return FindView(key).has_value();
-    else return FindAs(key) != nullptr;
+    if constexpr (std::is_same_v<Value, PackedString>)
+      return FindView(key).has_value();
+    else
+      return FindAs(key) != nullptr;
   }
 
   std::optional<AdaptiveImmutableTree> Insert(const Key& key, const Value& value) const {
     return Change<Op::kInsert>(key, &value);
   }
-  std::optional<AdaptiveImmutableTree> InsertView(std::string_view key, const ViewVal& value) const {
+  std::optional<AdaptiveImmutableTree> InsertView(std::string_view key,
+                                                  const ViewVal& value) const {
     return Change<Op::kInsert>(key, &value);
   }
   std::optional<AdaptiveImmutableTree> Update(const Key& key, const Value& value) const {
     return Change<Op::kUpdate>(key, &value);
   }
   AdaptiveImmutableTree Set(const Key& key, const Value& value) const {
-    return *Change<Op::kSet>(key, &value);
+    return Change<Op::kSet>(key, &value).value();
   }
   AdaptiveImmutableTree SetView(std::string_view key, const ViewVal& value) const {
-    return *Change<Op::kSet>(key, &value);
+    return Change<Op::kSet>(key, &value).value();
   }
   std::optional<AdaptiveImmutableTree> Erase(const Key& key) const {
     return Change<Op::kErase>(key, static_cast<const Value*>(nullptr));
@@ -350,28 +355,28 @@ class AdaptiveImmutableTree
 
   AdaptiveImmutableTree SetBatch(const std::vector<Entry>& entries) const {
     return ApplyBatch<Op::kSet>(entries.size(),
-        [&](std::size_t i) -> const Entry& { return entries[i]; });
+                                [&](std::size_t i) -> const Entry& { return entries[i]; });
   }
 
   // Input bytes stay valid until the call returns. The result owns its entries.
   template <typename EntryAt>
   AdaptiveImmutableTree SetBatchViews(std::size_t count, EntryAt entry_at) const {
-    static_assert(std::is_same_v<std::decay_t<std::invoke_result_t<EntryAt&, std::size_t>>,
-                                 EntryView>);
+    static_assert(
+        std::is_same_v<std::decay_t<std::invoke_result_t<EntryAt&, std::size_t>>, EntryView>);
     return ApplyBatch<Op::kSet>(count, entry_at);
   }
 
   template <typename V = Value, std::enable_if_t<std::is_same_v<V, UnitValue>, int> = 0>
   AdaptiveImmutableTree InsertBatch(const std::vector<Key>& members) const {
     return ApplyBatch<Op::kInsert>(members.size(),
-        [&](std::size_t i) -> const Key& { return members[i]; });
+                                   [&](std::size_t i) -> const Key& { return members[i]; });
   }
 
   template <typename KeyAt, typename V = Value,
             std::enable_if_t<std::is_same_v<V, UnitValue>, int> = 0>
   AdaptiveImmutableTree InsertBatchViews(std::size_t count, KeyAt key_at) const {
-    static_assert(std::is_same_v<std::decay_t<std::invoke_result_t<KeyAt&, std::size_t>>,
-                                 std::string_view>);
+    static_assert(
+        std::is_same_v<std::decay_t<std::invoke_result_t<KeyAt&, std::size_t>>, std::string_view>);
     return ApplyBatch<Op::kInsert>(count, key_at);
   }
 
@@ -389,9 +394,8 @@ class AdaptiveImmutableTree
   template <typename F>
   bool ForEachViewUntil(F&& fn) const {
     if (auto* tree = Avl()) {
-      return tree->ForEachUntil([&](const Key& key, const Value& value) {
-        return fn(key.View(), ValueView(value));
-      });
+      return tree->ForEachUntil(
+          [&](const Key& key, const Value& value) { return fn(key.View(), ValueView(value)); });
     }
     if (const Block* block = Compact()) {
       for (std::size_t i = 0; i < block->Size(); ++i) {
@@ -404,11 +408,17 @@ class AdaptiveImmutableTree
 
   template <typename F>
   void ForEach(F&& fn) const {
-    ForEachUntil([&](const Key& key, const Value& value) { fn(key, value); return true; });
+    ForEachUntil([&](const Key& key, const Value& value) {
+      fn(key, value);
+      return true;
+    });
   }
   template <typename F>
   void ForEachView(F&& fn) const {
-    ForEachViewUntil([&](auto key, auto value) { fn(key, value); return true; });
+    ForEachViewUntil([&](auto key, auto value) {
+      fn(key, value);
+      return true;
+    });
   }
   std::vector<Entry> ToVector() const {
     std::vector<Entry> result;
@@ -424,16 +434,19 @@ class AdaptiveImmutableTree
 
  private:
   AdaptiveImmutableTree(BlockPtr block, Comp comp) : Base(std::move(block), std::move(comp)) {}
-  explicit AdaptiveImmutableTree(Tree tree)
-      : Base(std::move(tree), tree.Compare()) {}
+  explicit AdaptiveImmutableTree(Tree tree) : Base(std::move(tree), tree.Compare()) {}
 
   static std::string_view KeyView(const Key& key) { return key.View(); }
   template <typename Lookup>
-  static std::string_view KeyView(const Lookup& key) { return detail::StringLookupView(key); }
+  static std::string_view KeyView(const Lookup& key) {
+    return detail::StringLookupView(key);
+  }
 
   static ViewVal ValueView(const Value& value) {
-    if constexpr (std::is_same_v<Value, PackedString>) return value.View();
-    else return value;
+    if constexpr (std::is_same_v<Value, PackedString>)
+      return value.View();
+    else
+      return value;
   }
   template <typename V = Value, std::enable_if_t<std::is_same_v<V, PackedString>, int> = 0>
   static ViewVal ValueView(std::string_view value) {
@@ -450,7 +463,8 @@ class AdaptiveImmutableTree
     if (!block) return nullptr;
     const auto [i, found] = block->LocateAs(key, Compare());
     if (!found) return nullptr;
-    if constexpr (std::is_same_v<Value, double>) return block->ScoreAt(i);
+    if constexpr (std::is_same_v<Value, double>)
+      return block->ScoreAt(i);
     else {
       static constexpr UnitValue present{};
       return &present;
@@ -579,8 +593,10 @@ class AdaptiveImmutableTree
     // Keep the first equivalent key and the last supplied value.
     std::size_t unique = 0;
     for (auto e : changes) {
-      if (unique && !less(changes[unique - 1], e)) changes[unique - 1].second = e.second;
-      else changes[unique++] = e;
+      if (unique && !less(changes[unique - 1], e))
+        changes[unique - 1].second = e.second;
+      else
+        changes[unique++] = e;
     }
     changes.resize(unique);
 
@@ -600,7 +616,10 @@ class AdaptiveImmutableTree
       while (i < old_count) emit(old->EntryAt(i++));
     };
     std::size_t count = 0, arena = 0;
-    merge([&](EntryView e) { ++count; arena = AddBytes(arena, Payload(e)); });
+    merge([&](EntryView e) {
+      ++count;
+      arena = AddBytes(arena, Payload(e));
+    });
     if constexpr (std::is_same_v<Value, UnitValue>) {
       if (count == old_count) return *this;
     }

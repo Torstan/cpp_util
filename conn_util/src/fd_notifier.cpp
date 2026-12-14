@@ -1,7 +1,5 @@
 #include "conn_util/fd_notifier.h"
 
-#include "conn_util/socket_utils.h"
-
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -9,6 +7,8 @@
 #include <cstring>
 #include <string>
 #include <type_traits>
+
+#include "conn_util/socket_utils.h"
 
 namespace conn_util {
 
@@ -38,8 +38,7 @@ FdNotifier::FdNotifier() {
   write_fd_ = fds[1];
 
   if (SetNonBlocking(read_fd_) != 0 || SetNonBlocking(write_fd_) != 0 ||
-      fcntl(read_fd_, F_SETFD, FD_CLOEXEC) != 0 ||
-      fcntl(write_fd_, F_SETFD, FD_CLOEXEC) != 0) {
+      fcntl(read_fd_, F_SETFD, FD_CLOEXEC) != 0 || fcntl(write_fd_, F_SETFD, FD_CLOEXEC) != 0) {
     close(read_fd_);
     close(write_fd_);
     read_fd_ = -1;
@@ -56,13 +55,9 @@ FdNotifier::~FdNotifier() {
   }
 }
 
-bool FdNotifier::valid() const {
-  return read_fd_ >= 0 && write_fd_ >= 0;
-}
+bool FdNotifier::valid() const { return read_fd_ >= 0 && write_fd_ >= 0; }
 
-int FdNotifier::readFd() const {
-  return read_fd_;
-}
+int FdNotifier::readFd() const { return read_fd_; }
 
 Status FdNotifier::notify() {
   if (!valid()) {

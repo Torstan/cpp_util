@@ -55,8 +55,6 @@ bool Endpoint::toSockAddr(sockaddr_in* out) const {
   return inet_pton(AF_INET, host_.c_str(), &out->sin_addr) == 1;
 }
 
-std::string Endpoint::toString() const {
-  return host_ + ":" + std::to_string(port_);
-}
+std::string Endpoint::toString() const { return host_ + ":" + std::to_string(port_); }
 
 }  // namespace conn_util

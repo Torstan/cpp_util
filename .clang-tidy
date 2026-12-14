@@ -1,0 +1,29 @@
+---
+# High-signal C++17 static checks for repository-owned code across all subprojects.
+# - clang-analyzer-core.uninitialized.Assign is excluded due to a false positive
+#   on placement-new tagged union storage in immutable_container.
+#   Compiler -Wall -Wextra -Werror still enforces uninitialized variable checks.
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-narrowing-conversions,
+  clang-analyzer-*,
+  -clang-analyzer-osx.*,
+  -clang-analyzer-core.uninitialized.Assign,
+  performance-*,
+  misc-definitions-in-headers,
+  misc-redundant-expression,
+  misc-unused-parameters,
+  misc-unused-using-decls,
+  modernize-redundant-void-arg,
+  modernize-use-equals-default,
+  modernize-use-nullptr,
+  modernize-use-override
+WarningsAsErrors: '*'
+HeaderFilterRegex: '^(.*/)?(computational_geometry|concurrent_queue|conn_util|immutable_container|redis)/(include|src|tests|benchmarks)/'
+FormatStyle: file
+CheckOptions:
+  bugprone-exception-escape.CheckMain: false
+...

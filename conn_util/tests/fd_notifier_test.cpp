@@ -1,3 +1,5 @@
+#include "conn_util/fd_notifier.h"
+
 #include <fcntl.h>
 #include <poll.h>
 #include <unistd.h>
@@ -5,7 +7,6 @@
 #include <iostream>
 #include <stdexcept>
 
-#include "conn_util/fd_notifier.h"
 #include "conn_util/status.h"
 #include "test_utils.h"
 
@@ -16,7 +17,7 @@ using conn_util_test::Require;
 bool IsNonBlocking(int fd) {
   const int flags = fcntl(fd, F_GETFL, 0);
   Require(flags >= 0, "fcntl F_GETFL succeeds");
-  return (flags & O_NONBLOCK) != 0;
+  return (static_cast<unsigned int>(flags) & static_cast<unsigned int>(O_NONBLOCK)) != 0U;
 }
 
 bool IsReadableNow(int fd) {
@@ -26,7 +27,8 @@ bool IsReadableNow(int fd) {
   pfd.revents = 0;
   const int result = poll(&pfd, 1, 0);
   Require(result >= 0, "poll succeeds");
-  return result > 0 && (pfd.revents & POLLIN) != 0;
+  return result > 0 &&
+         (static_cast<unsigned int>(pfd.revents) & static_cast<unsigned int>(POLLIN)) != 0U;
 }
 
 bool BecomesReadable(int fd) {
@@ -36,7 +38,8 @@ bool BecomesReadable(int fd) {
   pfd.revents = 0;
   const int result = poll(&pfd, 1, 1000);
   Require(result >= 0, "poll with timeout succeeds");
-  return result > 0 && (pfd.revents & POLLIN) != 0;
+  return result > 0 &&
+         (static_cast<unsigned int>(pfd.revents) & static_cast<unsigned int>(POLLIN)) != 0U;
 }
 
 void RequireOk(const conn_util::Status& status, const std::string& message) {
@@ -83,8 +86,7 @@ void TestDrainErrorReportsMessage() {
   Require(notifier.valid(), "notifier is valid");
   Require(close(notifier.readFd()) == 0, "close read fd to trigger EBADF");
   const conn_util::Status status = notifier.drain();
-  Require(status.code() == conn_util::StatusCode::kIoError,
-          "drain on closed fd returns IoError");
+  Require(status.code() == conn_util::StatusCode::kIoError, "drain on closed fd returns IoError");
   Require(!status.message().empty(), "drain IoError includes system error text");
 }
 

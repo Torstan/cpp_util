@@ -4,7 +4,9 @@
 
 # Build outputs
 build/
+build-*/
 */build/
+*/build-*/
 *.o
 *.out
 

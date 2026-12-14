@@ -30,8 +30,7 @@ struct SetViewVisitor {
 };
 }  // namespace detail
 
-template <typename Key, typename Comp = std::less<Key>,
-          typename RefCountPolicy = NonAtomicRefCount,
+template <typename Key, typename Comp = std::less<Key>, typename RefCountPolicy = NonAtomicRefCount,
           typename Tree = ImmutableTree<Key, UnitValue, Comp, RefCountPolicy>>
 class ImtSet {
  public:
@@ -48,10 +47,10 @@ class ImtSet {
     Comp comp{};
     std::sort(keys.begin(), keys.end(), comp);
 
-    auto unique_end = std::unique(keys.begin(), keys.end(),
-                                  [&comp](const Key& left, const Key& right) {
-                                    return !comp(left, right) && !comp(right, left);
-                                  });
+    auto unique_end =
+        std::unique(keys.begin(), keys.end(), [&comp](const Key& left, const Key& right) {
+          return !comp(left, right) && !comp(right, left);
+        });
     keys.erase(unique_end, keys.end());
 
     std::vector<std::pair<Key, UnitValue>> entries;
@@ -81,16 +80,13 @@ class ImtSet {
     return FromOptionalTree(tree_.Insert(key, UnitValue{}));
   }
 
-  template <typename Backend = Tree,
-            typename = decltype(std::declval<const Backend&>().InsertView(
-                std::string_view{}, UnitValue{}))>
+  template <typename Backend = Tree, typename = decltype(std::declval<const Backend&>().InsertView(
+                                         std::string_view{}, UnitValue{}))>
   std::optional<ImtSet> InsertView(std::string_view key) const {
     return FromOptionalTree(tree_.InsertView(key, UnitValue{}));
   }
 
-  std::optional<ImtSet> Erase(const Key& key) const {
-    return FromOptionalTree(tree_.Erase(key));
-  }
+  std::optional<ImtSet> Erase(const Key& key) const { return FromOptionalTree(tree_.Erase(key)); }
 
   template <typename Backend = Tree,
             typename = decltype(std::declval<const Backend&>().EraseView(std::string_view{}))>
@@ -105,9 +101,8 @@ class ImtSet {
     return ImtSet(tree_.EraseBatch(first, last));
   }
 
-  template <typename Backend = Tree,
-            typename = decltype(std::declval<const Backend&>().InsertBatch(
-                std::declval<const std::vector<Key>&>()))>
+  template <typename Backend = Tree, typename = decltype(std::declval<const Backend&>().InsertBatch(
+                                         std::declval<const std::vector<Key>&>()))>
   ImtSet InsertBatch(const std::vector<Key>& members) const {
     return ImtSet(tree_.InsertBatch(members));
   }
@@ -133,14 +128,12 @@ class ImtSet {
 
   template <typename F>
   void ForEach(F&& fn) const {
-    tree_.ForEach(
-        [&fn](const Key& key, const UnitValue&) { fn(key); });
+    tree_.ForEach([&fn](const Key& key, const UnitValue&) { fn(key); });
   }
 
   template <typename F>
   bool ForEachUntil(F&& fn) const {
-    return tree_.ForEachUntil(
-        [&fn](const Key& key, const UnitValue&) { return fn(key); });
+    return tree_.ForEachUntil([&fn](const Key& key, const UnitValue&) { return fn(key); });
   }
 
   template <typename F, typename Backend = Tree>

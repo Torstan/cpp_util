@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -36,21 +37,13 @@ inline int CompareDouble(double a, double b = 0.0) {
   return diff > 0 ? 1 : -1;
 }
 
-inline bool IsZero(double a) {
-  return std::abs(a) < config::kEpsilon;
-}
+inline bool IsZero(double a) { return std::abs(a) < config::kEpsilon; }
 
-enum Position {
-  kCollinear = 0,
-  kLeft = 1,
-  kRight = 2
-};
+enum Position : std::uint8_t { kCollinear = 0, kLeft = 1, kRight = 2 };
 
 class PerformanceTimer {
  public:
-  void Start() {
-    start_time_ = std::chrono::high_resolution_clock::now();
-  }
+  void Start() { start_time_ = std::chrono::high_resolution_clock::now(); }
 
   double ElapsedMs() const {
     const auto end_time = std::chrono::high_resolution_clock::now();

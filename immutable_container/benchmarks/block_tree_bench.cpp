@@ -33,8 +33,8 @@ template <typename Tree, typename = void>
 struct HasDebugStatsForTest : std::false_type {};
 
 template <typename Tree>
-struct HasDebugStatsForTest<
-    Tree, std::void_t<decltype(std::declval<const Tree&>().DebugStatsForTest())>>
+struct HasDebugStatsForTest<Tree,
+                            std::void_t<decltype(std::declval<const Tree&>().DebugStatsForTest())>>
     : std::true_type {};
 
 template <typename Tree>
@@ -48,8 +48,8 @@ typename std::enable_if<HasDebugStatsForTest<Tree>::value>::type AppendDebugStat
 }
 
 template <typename Tree>
-typename std::enable_if<!HasDebugStatsForTest<Tree>::value>::type AppendDebugStats(
-    const Tree&, std::ostream&) {}
+typename std::enable_if<!HasDebugStatsForTest<Tree>::value>::type AppendDebugStats(const Tree&,
+                                                                                   std::ostream&) {}
 
 std::vector<int> MakeKeys(std::size_t size, const std::string& pattern) {
   std::vector<int> keys;
@@ -58,6 +58,7 @@ std::vector<int> MakeKeys(std::size_t size, const std::string& pattern) {
     keys.push_back(static_cast<int>(i));
   }
   if (pattern == "random") {
+    // NOLINTNEXTLINE(bugprone-random-generator-seed) -- deterministic benchmark seed
     std::mt19937 rng(0x5eed);
     std::shuffle(keys.begin(), keys.end(), rng);
   }
@@ -137,8 +138,8 @@ void RunCase(const std::string& name, const std::string& pattern, std::size_t si
 
   std::cout << "case,name=" << name << ",pattern=" << pattern << ",size=" << size
             << ",height=" << tree.Height() << ",build_us=" << build_us
-            << ",hit_contains_us=" << hit_contains_us
-            << ",miss_contains_us=" << miss_contains_us << ",to_vector_us=" << to_vector_us;
+            << ",hit_contains_us=" << hit_contains_us << ",miss_contains_us=" << miss_contains_us
+            << ",to_vector_us=" << to_vector_us;
   AppendDebugStats(tree, std::cout);
   std::cout << "\n";
   PrintJemallocStats(name + "_" + pattern + "_" + std::to_string(size));
@@ -164,8 +165,8 @@ void PrintJemallocStats(const std::string& label) {
     return;
   }
 
-  std::cout << "jemalloc,label=" << label << ",allocated=" << allocated
-            << ",active=" << active << ",resident=" << resident << "\n";
+  std::cout << "jemalloc,label=" << label << ",allocated=" << allocated << ",active=" << active
+            << ",resident=" << resident << "\n";
 }
 #else
 void PrintJemallocStats(const std::string&) {}
@@ -186,10 +187,10 @@ int main() {
   using OldTree = immutable_container::ImmutableTree<int, UnitValue>;
   using BlockTree2048 =
       immutable_container::ImmutableBlockTree<int, UnitValue, std::less<int>,
-                                             immutable_container::NonAtomicRefCount, 2048>;
+                                              immutable_container::NonAtomicRefCount, 2048>;
   using BlockTree4096 =
       immutable_container::ImmutableBlockTree<int, UnitValue, std::less<int>,
-                                             immutable_container::NonAtomicRefCount, 4096>;
+                                              immutable_container::NonAtomicRefCount, 4096>;
 
   PrintJemallocStats("start");
   RunTree<OldTree>("immutable_tree");

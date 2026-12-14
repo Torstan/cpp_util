@@ -14,24 +14,36 @@ This repository contains small C++17 utility projects and experiments.
   persistent AVL-backed ordered key-value tree.
 - `redis`: RESP2 pack/unpack helpers for Redis protocol messages.
 
-## Build And Test
+## Build, Test, And Lint
 
-Run all functional tests from the repository root:
+Full test and lint verification requires GNU Make, Python 3, a C++17 compiler,
+`clang-format`, and `clang-tidy` (on macOS install LLVM via `brew install llvm`;
+on Linux install via `apt install clang-format clang-tidy`).
+
+Run all functional tests, the lint self-test, and repository-wide format +
+`clang-tidy` checks under strict compiler warnings (`-Werror`, isolating
+third-party code):
 
 ```bash
 make test
 ```
 
-Run optional lint checks before committing:
+Format or lint repository-owned C++ sources independently:
 
 ```bash
+make format
 make lint
+make test-lint
 ```
 
-Verify the lint wrapper behavior:
+Run ASan, UBSan, and TSan builds and tests across all subprojects (each uses its
+own isolated `build-asan`, `build-ubsan`, or `build-tsan` directory):
 
 ```bash
-make test-lint
+make test-asan
+make test-ubsan
+make test-tsan
+make test-sanitizers
 ```
 
 Build every default target:
@@ -40,10 +52,12 @@ Build every default target:
 make all
 ```
 
-Remove generated artifacts:
+Remove generated artifacts (including `build-*` directories):
 
 ```bash
 make clean
 ```
 
-Each subproject also has its own `Makefile` and `README.md`.
+Each subproject also has its own `Makefile` and `README.md` supporting `all`,
+`test`, `lint`, `test-asan`, `test-ubsan`, `test-tsan`, `test-sanitizers`, and
+`clean`.

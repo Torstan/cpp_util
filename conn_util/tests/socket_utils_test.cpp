@@ -1,3 +1,5 @@
+#include "conn_util/socket_utils.h"
+
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -11,7 +13,6 @@
 #include <string>
 
 #include "conn_util/endpoint.h"
-#include "conn_util/socket_utils.h"
 #include "test_utils.h"
 
 namespace {
@@ -20,7 +21,7 @@ using conn_util_test::Require;
 using conn_util_test::RequireEqualInt;
 
 class UniqueFd {
-public:
+ public:
   explicit UniqueFd(int fd = -1) : fd_(fd) {}
   ~UniqueFd() {
     if (fd_ >= 0) {
@@ -33,14 +34,14 @@ public:
 
   int get() const { return fd_; }
 
-private:
+ private:
   int fd_;
 };
 
 bool IsNonBlocking(int fd) {
   const int flags = fcntl(fd, F_GETFL, 0);
   Require(flags >= 0, "fcntl F_GETFL succeeds");
-  return (flags & O_NONBLOCK) != 0;
+  return (static_cast<unsigned int>(flags) & static_cast<unsigned int>(O_NONBLOCK)) != 0U;
 }
 
 bool HasTcpNoDelay(int fd) {
@@ -53,14 +54,12 @@ bool HasTcpNoDelay(int fd) {
 
 void TestSetNonBlocking() {
   int fds[2] = {-1, -1};
-  Require(socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0,
-          "socketpair succeeds");
+  Require(socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0, "socketpair succeeds");
   UniqueFd left(fds[0]);
   UniqueFd right(fds[1]);
 
   Require(!IsNonBlocking(left.get()), "socket starts blocking");
-  RequireEqualInt(conn_util::SetNonBlocking(left.get()), 0,
-                  "SetNonBlocking returns success");
+  RequireEqualInt(conn_util::SetNonBlocking(left.get()), 0, "SetNonBlocking returns success");
   Require(IsNonBlocking(left.get()), "socket becomes non-blocking");
 }
 
@@ -68,8 +67,7 @@ void TestSetTcpNoDelay() {
   UniqueFd fd(socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
   Require(fd.get() >= 0, "create TCP socket");
 
-  RequireEqualInt(conn_util::SetTcpNoDelay(fd.get()), 0,
-                  "SetTcpNoDelay returns success");
+  RequireEqualInt(conn_util::SetTcpNoDelay(fd.get()), 0, "SetTcpNoDelay returns success");
   Require(HasTcpNoDelay(fd.get()), "TCP_NODELAY is enabled");
 }
 
@@ -88,18 +86,24 @@ void TestCreateTcpListenSocket() {
 
   sockaddr_in addr;
   socklen_t addr_len = sizeof(addr);
-  Require(getsockname(fd.get(), reinterpret_cast<sockaddr*>(&addr),
-                      &addr_len) == 0,
+  Require(getsockname(fd.get(), reinterpret_cast<sockaddr*>(&addr), &addr_len) == 0,
           "getsockname succeeds");
   RequireEqualInt(addr.sin_family, AF_INET, "listener family");
   Require(ntohs(addr.sin_port) != 0, "ephemeral listener has assigned port");
 
   int accepting = 0;
   socklen_t accepting_len = sizeof(accepting);
-  Require(getsockopt(fd.get(), SOL_SOCKET, SO_ACCEPTCONN, &accepting,
-                     &accepting_len) == 0,
-          "getsockopt SO_ACCEPTCONN succeeds");
-  Require(accepting != 0, "listener is accepting connections");
+  if (getsockopt(fd.get(), SOL_SOCKET, SO_ACCEPTCONN, &accepting, &accepting_len) == 0) {
+    Require(accepting != 0, "listener is accepting connections");
+  } else {
+    RequireEqualInt(errno, ENOPROTOOPT, "SO_ACCEPTCONN only fails when unsupported by the OS");
+    // On platforms without SO_ACCEPTCONN (e.g., macOS), accept() on a non-blocking
+    // listening socket returns EAGAIN/EWOULDBLOCK, whereas a non-listening socket returns EINVAL.
+    errno = 0;
+    const int accepted = accept(fd.get(), nullptr, nullptr);
+    RequireEqualInt(accepted, -1, "idle listener accept returns no pending connection");
+    Require(errno == EAGAIN || errno == EWOULDBLOCK, "listener socket is in listening state");
+  }
 }
 
 void TestCreateTcpListenSocketRejectsInvalidInput() {

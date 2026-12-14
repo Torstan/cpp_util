@@ -6,11 +6,11 @@
 #include <thread>
 #include <vector>
 
-#include "concurrent_queue/two_lock_queue.h"
 #include "concurrent_queue/lock_free_queue.h"
 #include "concurrent_queue/sharded_vyukov_queue.h"
-#include "concurrent_queue/vyukov_bounded_queue.h"
 #include "concurrent_queue/simple_concurrent_queue.h"
+#include "concurrent_queue/two_lock_queue.h"
+#include "concurrent_queue/vyukov_bounded_queue.h"
 
 namespace {
 
@@ -41,32 +41,27 @@ struct SimpleConcurrentQueueAdapter {
 struct DvyukovMpmcQueueAdapter {
   // Tests enqueue up to 200000 items in one round, so 2^18 keeps it non-blocking
   // for the pre-fill scenarios in this test file.
-  dvyukov::mpmc_bounded_queue<int> q_{1u << 18};
+  dvyukov::mpmc_bounded_queue<int> q_{1U << 18U};
 
   void enqueue(int value) {
-    int spins = 0;
-    while (!q_.enqueue (value)) {
-      if ((++spins & 63) == 0)
-        std::this_thread::yield();
+    unsigned int spins = 0;
+    while (!q_.enqueue(value)) {
+      if ((++spins & 63U) == 0U) std::this_thread::yield();
     }
   }
 
-  bool dequeue(int* value) {
-    return q_.dequeue (*value);
-  }
+  bool dequeue(int* value) { return q_.dequeue(*value); }
 
-  static const char* name() {
-    return "DvyukovMPMC";
-  }
+  static const char* name() { return "DvyukovMPMC"; }
 };
 
 struct ShardedVyukovQueueAdapter {
-  concurrent_queue::ShardedVyukovQueue<int> q_{1u << 18};
+  concurrent_queue::ShardedVyukovQueue<int> q_{1U << 18U};
 
   void enqueue(int value) {
-    int spins = 0;
+    unsigned int spins = 0;
     while (!q_.Enqueue(value)) {
-      if ((++spins & 63) == 0) {
+      if ((++spins & 63U) == 0U) {
         std::this_thread::yield();
       }
     }
@@ -81,15 +76,15 @@ void test_basic_fifo() {
   Queue q;
   int v = -1;
 
-  assert(!q.dequeue (&v));
+  assert(!q.dequeue(&v));
 
-  q.enqueue (1);
-  q.enqueue (2);
-  q.enqueue (3);
-  assert(q.dequeue (&v) && v == 1);
-  assert(q.dequeue (&v) && v == 2);
-  assert(q.dequeue (&v) && v == 3);
-  assert(!q.dequeue (&v));
+  q.enqueue(1);
+  q.enqueue(2);
+  q.enqueue(3);
+  assert(q.dequeue(&v) && v == 1);
+  assert(q.dequeue(&v) && v == 2);
+  assert(q.dequeue(&v) && v == 3);
+  assert(!q.dequeue(&v));
 
   std::printf("[%s] test_basic_fifo passed\n", Queue::name());
 }
@@ -104,19 +99,17 @@ void test_mpsc_unique_items() {
   std::vector<std::thread> producers;
   producers.reserve(num_producers);
   for (int p = 0; p < num_producers; ++p) {
-    producers.emplace_back([&q, p, items_per_producer]() {
+    producers.emplace_back([&q, p]() {
       const int base = p * items_per_producer;
-      for (int i = 0; i < items_per_producer; ++i)
-        q.enqueue (base + i);
+      for (int i = 0; i < items_per_producer; ++i) q.enqueue(base + i);
     });
   }
-  for (auto& t : producers)
-    t.join();
+  for (auto& t : producers) t.join();
 
   std::vector<unsigned char> seen(total, 0);
   int consumed = 0;
   int v = -1;
-  while (q.dequeue (&v)) {
+  while (q.dequeue(&v)) {
     assert(v >= 0 && v < total);
     assert(seen[v] == 0);
     seen[v] = 1;
@@ -124,8 +117,7 @@ void test_mpsc_unique_items() {
   }
 
   assert(consumed == total);
-  for (int i = 0; i < total; ++i)
-    assert(seen[i] == 1);
+  for (int i = 0; i < total; ++i) assert(seen[i] == 1);
 
   std::printf("[%s] test_mpsc_unique_items passed\n", Queue::name());
 }
@@ -136,32 +128,28 @@ void test_spmc_unique_items() {
   const int total = 80000;
   const int num_consumers = 4;
 
-  for (int i = 0; i < total; ++i)
-    q.enqueue (i);
+  for (int i = 0; i < total; ++i) q.enqueue(i);
 
   std::vector<std::atomic<int>> seen(total);
-  for (int i = 0; i < total; ++i)
-    seen[i].store(0, std::memory_order_relaxed);
+  for (int i = 0; i < total; ++i) seen[i].store(0, std::memory_order_relaxed);
 
   std::atomic<int> consumed{0};
   std::vector<std::thread> consumers;
   consumers.reserve(num_consumers);
   for (int c = 0; c < num_consumers; ++c) {
-    consumers.emplace_back([&q, &seen, &consumed, total]() {
+    consumers.emplace_back([&q, &seen, &consumed]() {
       int v = -1;
-      while (q.dequeue (&v)) {
+      while (q.dequeue(&v)) {
         assert(v >= 0 && v < total);
         seen[v].fetch_add(1, std::memory_order_relaxed);
         consumed.fetch_add(1, std::memory_order_relaxed);
       }
     });
   }
-  for (auto& t : consumers)
-    t.join();
+  for (auto& t : consumers) t.join();
 
   assert(consumed.load(std::memory_order_relaxed) == total);
-  for (int i = 0; i < total; ++i)
-    assert(seen[i].load(std::memory_order_relaxed) == 1);
+  for (int i = 0; i < total; ++i) assert(seen[i].load(std::memory_order_relaxed) == 1);
 
   std::printf("[%s] test_spmc_unique_items passed\n", Queue::name());
 }
@@ -175,8 +163,7 @@ void test_mpmc_unique_items() {
   const int total = num_producers * items_per_producer;
 
   std::vector<std::atomic<int>> seen(total);
-  for (int i = 0; i < total; ++i)
-    seen[i].store(0, std::memory_order_relaxed);
+  for (int i = 0; i < total; ++i) seen[i].store(0, std::memory_order_relaxed);
 
   std::atomic<int> produced{0};
   std::atomic<int> consumed{0};
@@ -186,25 +173,25 @@ void test_mpmc_unique_items() {
   threads.reserve(num_producers + num_consumers);
 
   for (int p = 0; p < num_producers; ++p) {
-    threads.emplace_back([&q, &produced, p, items_per_producer]() {
+    threads.emplace_back([&q, &produced, p]() {
       const int base = p * items_per_producer;
       for (int i = 0; i < items_per_producer; ++i) {
-        q.enqueue (base + i);
+        q.enqueue(base + i);
         produced.fetch_add(1, std::memory_order_relaxed);
       }
     });
   }
 
   for (int c = 0; c < num_consumers; ++c) {
-    threads.emplace_back([&q, &seen, &consumed, &done, total]() {
+    threads.emplace_back([&q, &seen, &consumed, &done]() {
       int v = -1;
       while (true) {
-        if (q.dequeue (&v)) {
+        if (q.dequeue(&v)) {
           assert(v >= 0 && v < total);
           seen[v].fetch_add(1, std::memory_order_relaxed);
           consumed.fetch_add(1, std::memory_order_relaxed);
         } else if (done.load(std::memory_order_acquire)) {
-          while (q.dequeue (&v)) {
+          while (q.dequeue(&v)) {
             assert(v >= 0 && v < total);
             seen[v].fetch_add(1, std::memory_order_relaxed);
             consumed.fetch_add(1, std::memory_order_relaxed);
@@ -215,17 +202,14 @@ void test_mpmc_unique_items() {
     });
   }
 
-  for (int i = 0; i < num_producers; ++i)
-    threads[i].join();
+  for (int i = 0; i < num_producers; ++i) threads[i].join();
   done.store(true, std::memory_order_release);
 
-  for (int i = num_producers; i < static_cast<int>(threads.size()); ++i)
-    threads[i].join();
+  for (int i = num_producers; i < static_cast<int>(threads.size()); ++i) threads[i].join();
 
   assert(produced.load(std::memory_order_relaxed) == total);
   assert(consumed.load(std::memory_order_relaxed) == total);
-  for (int i = 0; i < total; ++i)
-    assert(seen[i].load(std::memory_order_relaxed) == 1);
+  for (int i = 0; i < total; ++i) assert(seen[i].load(std::memory_order_relaxed) == 1);
 
   std::printf("[%s] test_mpmc_unique_items passed (%d items)\n", Queue::name(), total);
 }
@@ -288,21 +272,20 @@ void test_simple_concurrent_queue_reused_storage_isolation() {
 void test_dvyukov_bounded_full_empty_behavior() {
   dvyukov::mpmc_bounded_queue<int> q(8);
 
-  for (int i = 0; i < 8; ++i)
-    assert(q.enqueue (i));
-  assert(!q.enqueue (8)); // full
+  for (int i = 0; i < 8; ++i) assert(q.enqueue(i));
+  assert(!q.enqueue(8));  // full
 
   int v = -1;
   for (int i = 0; i < 8; ++i) {
-    assert(q.dequeue (v));
+    assert(q.dequeue(v));
     assert(v == i);
   }
-  assert(!q.dequeue (v)); // empty
+  assert(!q.dequeue(v));  // empty
 
   std::printf("[DvyukovMPMC] test_bounded_full_empty_behavior passed\n");
 }
 
-} // namespace
+}  // namespace
 
 int main() {
   run_common_queue_tests<TwoLockQueueAdapter>();

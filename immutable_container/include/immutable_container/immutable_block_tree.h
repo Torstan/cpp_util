@@ -21,8 +21,7 @@
 namespace immutable_container {
 
 template <typename Key, typename Value, typename Comp = std::less<Key>,
-          typename RefCountPolicy = NonAtomicRefCount,
-          std::size_t TargetBlockBytes = 4096>
+          typename RefCountPolicy = NonAtomicRefCount, std::size_t TargetBlockBytes = 4096>
 class ImmutableBlockTree {
  private:
   struct Node;
@@ -30,8 +29,8 @@ class ImmutableBlockTree {
 
   static constexpr std::size_t kExpectedNodePaddingBytes = 16;
   static constexpr std::size_t kNodeEnvelopeBytes =
-      sizeof(typename RefCountPolicy::Counter) + sizeof(NodePtr) * 2 +
-      sizeof(std::uint32_t) + sizeof(std::uint16_t) + kExpectedNodePaddingBytes;
+      sizeof(typename RefCountPolicy::Counter) + sizeof(NodePtr) * 2 + sizeof(std::uint32_t) +
+      sizeof(std::uint16_t) + kExpectedNodePaddingBytes;
   static constexpr std::size_t kZipListTargetBytes =
       TargetBlockBytes > kNodeEnvelopeBytes ? TargetBlockBytes - kNodeEnvelopeBytes : 1;
 
@@ -45,8 +44,8 @@ class ImmutableBlockTree {
     std::uint32_t size;
     std::uint16_t height;
 
-    Node(Block node_block, NodePtr node_left, NodePtr node_right,
-         std::uint32_t node_size, std::uint16_t node_height)
+    Node(Block node_block, NodePtr node_left, NodePtr node_right, std::uint32_t node_size,
+         std::uint16_t node_height)
         : block(std::move(node_block)),
           left(std::move(node_left)),
           right(std::move(node_right)),
@@ -90,8 +89,8 @@ class ImmutableBlockTree {
 
   ImmutableBlockTree() = default;
 
-  static ImmutableBlockTree FromSortedUniqueEntries(
-      std::vector<std::pair<Key, Value>> entries, Comp comp = Comp{}) {
+  static ImmutableBlockTree FromSortedUniqueEntries(std::vector<std::pair<Key, Value>> entries,
+                                                    Comp comp = Comp{}) {
     ValidateSortedUniqueEntries(entries, comp);
     std::vector<Block> blocks = Block::PackSortedEntriesIntoBlocks(std::move(entries));
     NodePtr root = BuildBalancedFromBlocks(&blocks, 0, blocks.size());
@@ -171,9 +170,7 @@ class ImmutableBlockTree {
   }
 
 #ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
-  long DebugRootUseCountForTest() const {
-    return root_ ? static_cast<long>(root_->Load()) : 0;
-  }
+  long DebugRootUseCountForTest() const { return root_ ? static_cast<long>(root_->Load()) : 0; }
 
   std::size_t DebugSharedNodeCountForTest(const ImmutableBlockTree& other) const {
     std::unordered_set<const Node*> other_nodes;
@@ -187,13 +184,9 @@ class ImmutableBlockTree {
 
   static constexpr std::size_t DebugZipListBytesForTest() { return sizeof(Block); }
 
-  static constexpr std::size_t DebugZipListTargetBytesForTest() {
-    return kZipListTargetBytes;
-  }
+  static constexpr std::size_t DebugZipListTargetBytesForTest() { return kZipListTargetBytes; }
 
-  static constexpr std::size_t DebugNodeEnvelopeBytesForTest() {
-    return kNodeEnvelopeBytes;
-  }
+  static constexpr std::size_t DebugNodeEnvelopeBytesForTest() { return kNodeEnvelopeBytes; }
 
   DebugStats DebugStatsForTest() const {
     DebugStats stats;
@@ -219,9 +212,7 @@ class ImmutableBlockTree {
 
   bool Less(const Key& lhs, const Key& rhs) const { return comp_(lhs, rhs); }
 
-  static decltype(auto) BlockFrontKey(const Block& block) {
-    return block.KeyAtTransient(0);
-  }
+  static decltype(auto) BlockFrontKey(const Block& block) { return block.KeyAtTransient(0); }
 
   static decltype(auto) BlockBackKey(const Block& block) {
     return block.KeyAtTransient(block.Count() - 1);
@@ -231,14 +222,13 @@ class ImmutableBlockTree {
     return block.KeyAtTransient(index);
   }
 
-  static void ValidateSortedUniqueEntries(
-      const std::vector<std::pair<Key, Value>>& entries, const Comp& comp) {
+  static void ValidateSortedUniqueEntries(const std::vector<std::pair<Key, Value>>& entries,
+                                          const Comp& comp) {
     for (std::size_t index = 1; index < entries.size(); ++index) {
       const Key& previous = entries[index - 1].first;
       const Key& current = entries[index].first;
       if (!comp(previous, current)) {
-        throw std::invalid_argument(
-            "ImmutableBlockTree entries must be sorted and unique");
+        throw std::invalid_argument("ImmutableBlockTree entries must be sorted and unique");
       }
     }
   }
@@ -263,9 +253,9 @@ class ImmutableBlockTree {
     }
 
     const std::size_t size = block_size + Size(left) + Size(right);
-    return NodePtr::Adopt(
-        new Node(std::move(block), std::move(left), std::move(right),
-                 static_cast<std::uint32_t>(size), static_cast<std::uint16_t>(height)));
+    return NodePtr::Adopt(new Node(std::move(block), std::move(left), std::move(right),
+                                   static_cast<std::uint32_t>(size),
+                                   static_cast<std::uint16_t>(height)));
   }
 
   static int BalanceFactor(const NodePtr& node) {
@@ -383,38 +373,35 @@ class ImmutableBlockTree {
 
   NodePtr BuildSplitNodes(std::vector<Block> blocks, NodePtr left, NodePtr right) const {
     NodePtr result = std::move(right);
-    for (std::size_t remaining = blocks.size(); remaining > 0; --remaining) {
-      NodePtr block_left = remaining == 1 ? std::move(left) : nullptr;
-      result = NormalizeNode(std::move(blocks[remaining - 1]), std::move(block_left),
-                             std::move(result));
+    if (blocks.empty()) {
+      return result;
     }
-    return result;
+    for (std::size_t remaining = blocks.size(); remaining > 1; --remaining) {
+      result = NormalizeNode(std::move(blocks[remaining - 1]), nullptr, std::move(result));
+    }
+    return NormalizeNode(std::move(blocks[0]), std::move(left), std::move(result));
   }
 
   NodePtr InsertInNodeBlock(const NodePtr& node, std::size_t index, const Key& key,
                             const Value& value) const {
     if (!node->block.Full() && node->block.CanInsert(key, value)) {
-      return MakeBalanced(node->block.WithInserted(index, key, value), node->left,
-                          node->right);
+      return MakeBalanced(node->block.WithInserted(index, key, value), node->left, node->right);
     }
 
-    return BuildSplitNodes(node->block.SplitWithInsertedBlocks(index, key, value),
-                           node->left, node->right);
+    return BuildSplitNodes(node->block.SplitWithInsertedBlocks(index, key, value), node->left,
+                           node->right);
   }
 
-  NodePtr UpdateInNodeBlock(const NodePtr& node, std::size_t index,
-                            const Value& value) const {
+  NodePtr UpdateInNodeBlock(const NodePtr& node, std::size_t index, const Value& value) const {
     if (node->block.CanUpdate(index, value)) {
-      return MakeBalanced(node->block.WithUpdated(index, value), node->left,
-                          node->right);
+      return MakeBalanced(node->block.WithUpdated(index, value), node->left, node->right);
     }
 
     return BuildSplitNodes(node->block.SplitWithUpdatedBlocks(index, value), node->left,
                            node->right);
   }
 
-  std::optional<NodePtr> InsertNode(const NodePtr& node, const Key& key,
-                                    const Value& value) const {
+  std::optional<NodePtr> InsertNode(const NodePtr& node, const Key& key, const Value& value) const {
     if (!node) {
       return MakeNode(Block::FromSortedEntries({Entry{key, value}}), nullptr, nullptr);
     }
@@ -449,8 +436,7 @@ class ImmutableBlockTree {
     return InsertInNodeBlock(node, index, key, value);
   }
 
-  std::optional<NodePtr> UpdateNode(const NodePtr& node, const Key& key,
-                                    const Value& value) const {
+  std::optional<NodePtr> UpdateNode(const NodePtr& node, const Key& key, const Value& value) const {
     if (!node) {
       return std::nullopt;
     }
@@ -660,9 +646,8 @@ class ImmutableBlockTree {
 
     result.height = expected_height;
     result.size = expected_size;
-    result.valid = result.valid && left.valid && right.valid &&
-                   node->height == expected_height && node->size == expected_size &&
-                   height_delta <= 1;
+    result.valid = result.valid && left.valid && right.valid && node->height == expected_height &&
+                   node->size == expected_size && height_delta <= 1;
     return result;
   }
 
@@ -688,8 +673,8 @@ class ImmutableBlockTree {
     CollectNodeAddresses(node->right, addresses);
   }
 
-  static std::size_t CountSharedNodes(
-      const NodePtr& node, const std::unordered_set<const Node*>& other_nodes) {
+  static std::size_t CountSharedNodes(const NodePtr& node,
+                                      const std::unordered_set<const Node*>& other_nodes) {
     if (!node) {
       return 0;
     }

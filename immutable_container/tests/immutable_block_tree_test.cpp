@@ -1,3 +1,5 @@
+#include "immutable_container/immutable_block_tree.h"
+
 #include <functional>
 #include <iostream>
 #include <map>
@@ -8,7 +10,6 @@
 #include <utility>
 #include <vector>
 
-#include "immutable_container/immutable_block_tree.h"
 #include "immutable_container/packed_string.h"
 #include "immutable_container/unit_value.h"
 
@@ -97,7 +98,7 @@ void TestInsertPersistenceFindDuplicateAndSortedVector() {
 
   auto maybe_two = empty.Insert(2, "two");
   Require(maybe_two.has_value(), "insert into empty block tree succeeds");
-  const auto tree_one = *maybe_two;
+  const auto& tree_one = *maybe_two;
 
   Require(empty.Empty(), "original empty block tree remains empty after insert");
   Require(!empty.Contains(2), "original empty block tree does not contain inserted key");
@@ -112,8 +113,8 @@ void TestInsertPersistenceFindDuplicateAndSortedVector() {
   auto maybe_many = tree_one.Insert(1, "one");
   Require(maybe_many.has_value(), "second insert succeeds");
   auto tree_many = *maybe_many;
-  for (const auto& item : std::vector<std::pair<int, std::string>>{
-           {4, "four"}, {3, "three"}, {5, "five"}}) {
+  for (const auto& item :
+       std::vector<std::pair<int, std::string>>{{4, "four"}, {3, "three"}, {5, "five"}}) {
     auto next = tree_many.Insert(item.first, item.second);
     Require(next.has_value(), "split-capable insert succeeds");
     tree_many = *next;
@@ -133,7 +134,7 @@ void TestComparatorDoesNotRequireKeyEquality() {
 
   auto maybe_one = tree.Insert(WrappedKey{1}, "one");
   Require(maybe_one.has_value(), "custom comparator insert succeeds");
-  const auto with_one = *maybe_one;
+  const auto& with_one = *maybe_one;
 
   Require(with_one.Contains(WrappedKey{1}), "custom comparator contains inserted key");
   RequireEqual(*with_one.Find(WrappedKey{1}), std::string("one"),
@@ -153,7 +154,7 @@ void TestUpdateAndSetCreateNewVersions() {
 
   auto maybe_updated = tree.Update(2, "TWO");
   Require(maybe_updated.has_value(), "Update of existing key succeeds");
-  const auto updated = *maybe_updated;
+  const auto& updated = *maybe_updated;
 
   RequireEqual(*tree.Find(2), std::string("two"), "Update leaves old version unchanged");
   RequireEqual(*updated.Find(2), std::string("TWO"), "Update changes value in new version");
@@ -173,8 +174,13 @@ void TestUpdateAndSetCreateNewVersions() {
 void TestEraseCreatesNewVersions() {
   using Tree = immutable_container::ImmutableBlockTree<int, std::string>;
   const auto tree = BuildTree<Tree>({
-      {4, "four"}, {2, "two"}, {6, "six"}, {1, "one"},
-      {3, "three"}, {5, "five"}, {7, "seven"},
+      {4, "four"},
+      {2, "two"},
+      {6, "six"},
+      {1, "one"},
+      {3, "three"},
+      {5, "five"},
+      {7, "seven"},
   });
 
   auto missing = tree.Erase(9);
@@ -182,7 +188,7 @@ void TestEraseCreatesNewVersions() {
 
   auto maybe_erased = tree.Erase(4);
   Require(maybe_erased.has_value(), "Erase of existing key succeeds");
-  const auto erased = *maybe_erased;
+  const auto& erased = *maybe_erased;
 
   Require(tree.Contains(4), "Erase leaves old version unchanged");
   Require(!erased.Contains(4), "Erase removes key from new version");
@@ -190,8 +196,7 @@ void TestEraseCreatesNewVersions() {
   RequireEqual(erased.Size(), std::size_t{6}, "Erase decreases new version size");
 
   const std::vector<std::pair<int, std::string>> expected = {
-      {1, "one"}, {2, "two"}, {3, "three"},
-      {5, "five"}, {6, "six"}, {7, "seven"},
+      {1, "one"}, {2, "two"}, {3, "three"}, {5, "five"}, {6, "six"}, {7, "seven"},
   };
   Require(erased.ToVector() == expected, "Erase keeps remaining values sorted");
 }
@@ -218,7 +223,9 @@ void TestAdjacentBlocksMergeAfterErase() {
   }
 
   const std::vector<std::pair<int, std::string>> expected = {
-      {0, "0"}, {1, "1"}, {2, "2"},
+      {0, "0"},
+      {1, "1"},
+      {2, "2"},
   };
   Require(tree.ToVector() == expected, "adjacent merge erase keeps remaining entries");
 
@@ -230,8 +237,9 @@ void TestAdjacentBlocksMergeAfterErase() {
 }
 
 void TestIntrusiveRefCountPolicyParameterAndLiveNodes() {
-  using AtomicTree = immutable_container::ImmutableBlockTree<
-      int, std::string, std::less<int>, immutable_container::AtomicRefCount, 64>;
+  using AtomicTree =
+      immutable_container::ImmutableBlockTree<int, std::string, std::less<int>,
+                                              immutable_container::AtomicRefCount, 64>;
   AtomicTree atomic_tree;
   auto maybe_atomic = atomic_tree.Insert(1, "one");
   Require(maybe_atomic.has_value(), "atomic ref count tree insert succeeds");
@@ -282,8 +290,7 @@ void TestSplitCreatesMultipleBlocksAndStats() {
   for (int key : keys) {
     const std::string* found = tree.Find(key);
     Require(found != nullptr, "structural tree finds inserted key after split");
-    RequireEqual(*found, std::to_string(key),
-                 "structural tree keeps inserted value after split");
+    RequireEqual(*found, std::to_string(key), "structural tree keeps inserted value after split");
   }
 
 #ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
@@ -291,19 +298,19 @@ void TestSplitCreatesMultipleBlocksAndStats() {
   RequireEqual(stats.entry_count, std::size_t{20}, "split stats count all entries");
   Require(stats.node_count > 1, "split creates multiple block nodes");
   RequireEqual(stats.node_count, stats.zip_list_count, "each node owns one zip list");
-  Require(stats.entry_capacity >= stats.entry_count,
-          "split stats capacity covers stored entries");
+  Require(stats.entry_capacity >= stats.entry_count, "split stats capacity covers stored entries");
   Require(stats.AverageFillRate() > 0.4, "split keeps a reasonable average fill rate");
 #endif
 }
 
 void TestFromSortedUniqueEntriesBuildsValidBlockTree() {
-  using Tree = immutable_container::ImmutableBlockTree<
-      int, std::string, std::less<int>, immutable_container::NonAtomicRefCount, 256>;
+  using Tree = immutable_container::ImmutableBlockTree<int, std::string, std::less<int>,
+                                                       immutable_container::NonAtomicRefCount, 256>;
 
   std::vector<std::pair<int, std::string>> entries;
+  entries.reserve(100);
   for (int i = 0; i < 100; ++i) {
-    entries.push_back({i, "v" + std::to_string(i)});
+    entries.emplace_back(i, "v" + std::to_string(i));
   }
 
   const Tree tree = Tree::FromSortedUniqueEntries(std::move(entries));
@@ -315,15 +322,13 @@ void TestFromSortedUniqueEntriesBuildsValidBlockTree() {
   RequireEqual(*tree.Find(99), std::string("v99"), "bulk block tree finds last key");
 
   const auto stats = tree.DebugStatsForTest();
-  RequireEqual(stats.entry_count, std::size_t{100},
-               "bulk block tree stats count all entries");
-  RequireEqual(stats.node_count, stats.zip_list_count,
-               "bulk block tree has one zip list per node");
+  RequireEqual(stats.entry_count, std::size_t{100}, "bulk block tree stats count all entries");
+  RequireEqual(stats.node_count, stats.zip_list_count, "bulk block tree has one zip list per node");
 }
 
 void TestFromSortedUniqueEntriesRejectsInvalidInput() {
-  using Tree = immutable_container::ImmutableBlockTree<
-      int, std::string, std::less<int>, immutable_container::NonAtomicRefCount, 256>;
+  using Tree = immutable_container::ImmutableBlockTree<int, std::string, std::less<int>,
+                                                       immutable_container::NonAtomicRefCount, 256>;
 
   RequireThrowsInvalidArgument(
       [] {
@@ -361,11 +366,10 @@ void TestSharedNodeObservation() {
 
   auto maybe_inserted = tree.Insert(20, "20");
   Require(maybe_inserted.has_value(), "insert for block sharing test succeeds");
-  const auto inserted = *maybe_inserted;
+  const auto& inserted = *maybe_inserted;
 
   Require(!tree.Contains(20), "insert leaves old block tree without new key");
-  RequireEqual(*inserted.Find(20), std::string("20"),
-               "inserted block tree contains new key");
+  RequireEqual(*inserted.Find(20), std::string("20"), "inserted block tree contains new key");
   for (int key = 0; key < 20; ++key) {
     RequireEqual(*tree.Find(key), std::to_string(key),
                  "old block tree keeps existing value after sharing insert");
@@ -380,11 +384,12 @@ void TestSharedNodeObservation() {
 }
 
 void TestRandomizedMapModelMaintainsInvariants() {
-  using Tree = immutable_container::ImmutableBlockTree<int, std::string, std::less<int>,
-                                                       immutable_container::NonAtomicRefCount,
-                                                       1024>;
+  using Tree =
+      immutable_container::ImmutableBlockTree<int, std::string, std::less<int>,
+                                              immutable_container::NonAtomicRefCount, 1024>;
   Tree tree;
   std::map<int, std::string> expected;
+  // NOLINTNEXTLINE(bugprone-random-generator-seed) -- deterministic test seed
   std::mt19937 rng(1);
 
   for (int step = 0; step < 2000; ++step) {
@@ -429,9 +434,9 @@ void TestRandomizedMapModelMaintainsInvariants() {
 
 void TestPackedStringBlockTreeMapBehavior() {
   using PackedString = immutable_container::PackedString;
-  using Tree = immutable_container::ImmutableBlockTree<
-      PackedString, PackedString, std::less<PackedString>,
-      immutable_container::NonAtomicRefCount, 512>;
+  using Tree =
+      immutable_container::ImmutableBlockTree<PackedString, PackedString, std::less<PackedString>,
+                                              immutable_container::NonAtomicRefCount, 512>;
 
   Tree tree;
   const auto one = tree.Insert(Pbs("b"), Pbs("two"));
@@ -449,10 +454,10 @@ void TestPackedStringBlockTreeMapBehavior() {
   Require(*changed.Find(Pbs("c")) == Pbs("THREE"), "packed map set updates c");
   Require(changed.Contains(Pbs("a")), "packed map contains a");
   Require(changed.ToVector() == std::vector<std::pair<PackedString, PackedString>>({
-                                  {Pbs("a"), Pbs("one")},
-                                  {Pbs("b"), Pbs("TWO")},
-                                  {Pbs("c"), Pbs("THREE")},
-                              }),
+                                    {Pbs("a"), Pbs("one")},
+                                    {Pbs("b"), Pbs("TWO")},
+                                    {Pbs("c"), Pbs("THREE")},
+                                }),
           "packed map ToVector sorted");
 #ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
   Require(changed.DebugValidateInvariantsForTest(), "packed map invariants");
@@ -462,12 +467,12 @@ void TestPackedStringBlockTreeMapBehavior() {
 void TestPackedBlockTreeNodeBudget() {
 #ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
   using PackedString = immutable_container::PackedString;
-  using Block4096 = immutable_container::ImmutableBlockTree<
-      PackedString, PackedString, std::less<PackedString>,
-      immutable_container::NonAtomicRefCount, 4096>;
-  using Block2048 = immutable_container::ImmutableBlockTree<
-      PackedString, PackedString, std::less<PackedString>,
-      immutable_container::NonAtomicRefCount, 2048>;
+  using Block4096 =
+      immutable_container::ImmutableBlockTree<PackedString, PackedString, std::less<PackedString>,
+                                              immutable_container::NonAtomicRefCount, 4096>;
+  using Block2048 =
+      immutable_container::ImmutableBlockTree<PackedString, PackedString, std::less<PackedString>,
+                                              immutable_container::NonAtomicRefCount, 2048>;
 
   Require(Block4096::DebugNodeBytesForTest() <= 4096,
           "4096-byte packed block tree node fits target allocation size");
@@ -486,14 +491,13 @@ void TestPackedBlockTreeNodeBudget() {
 
 void TestPackedBlockTreeFindValuePointerStability() {
   using PackedString = immutable_container::PackedString;
-  using Tree = immutable_container::ImmutableBlockTree<
-      PackedString, PackedString, std::less<PackedString>,
-      immutable_container::NonAtomicRefCount, 4096>;
+  using Tree =
+      immutable_container::ImmutableBlockTree<PackedString, PackedString, std::less<PackedString>,
+                                              immutable_container::NonAtomicRefCount, 4096>;
 
   Tree tree;
   for (int i = 0; i < 100; ++i) {
-    auto next =
-        tree.Insert(Pbs("key_" + std::to_string(i)), Pbs("value_" + std::to_string(i)));
+    auto next = tree.Insert(Pbs("key_" + std::to_string(i)), Pbs("value_" + std::to_string(i)));
     Require(next.has_value(), "packed block tree insert succeeds");
     tree = *next;
   }
@@ -508,9 +512,9 @@ void TestPackedBlockTreeFindValuePointerStability() {
 void TestPackedStringBlockTreeSetBehavior() {
   using PackedString = immutable_container::PackedString;
   using UnitValue = immutable_container::UnitValue;
-  using Tree = immutable_container::ImmutableBlockTree<
-      PackedString, UnitValue, std::less<PackedString>,
-      immutable_container::NonAtomicRefCount, 512>;
+  using Tree =
+      immutable_container::ImmutableBlockTree<PackedString, UnitValue, std::less<PackedString>,
+                                              immutable_container::NonAtomicRefCount, 512>;
 
   Tree tree;
   tree = *tree.Insert(Pbs("b"), UnitValue{});
@@ -522,10 +526,10 @@ void TestPackedStringBlockTreeSetBehavior() {
   Require(tree.Contains(Pbs("c")), "packed set tree contains c");
   RequireEqual(tree.Size(), std::size_t{3}, "packed set tree size");
   Require(tree.ToVector() == std::vector<std::pair<PackedString, UnitValue>>({
-                                {Pbs("a"), UnitValue{}},
-                                {Pbs("b"), UnitValue{}},
-                                {Pbs("c"), UnitValue{}},
-                            }),
+                                 {Pbs("a"), UnitValue{}},
+                                 {Pbs("b"), UnitValue{}},
+                                 {Pbs("c"), UnitValue{}},
+                             }),
           "packed set tree ToVector sorted");
   const auto erased = tree.Erase(Pbs("b"));
   Require(erased.has_value(), "packed set tree erase b");
@@ -533,9 +537,9 @@ void TestPackedStringBlockTreeSetBehavior() {
   Require(tree.Contains(Pbs("b")), "packed set tree old version remains");
   RequireEqual(erased->Size(), std::size_t{2}, "packed set erased tree size");
   Require(erased->ToVector() == std::vector<std::pair<PackedString, UnitValue>>({
-                                   {Pbs("a"), UnitValue{}},
-                                   {Pbs("c"), UnitValue{}},
-                               }),
+                                    {Pbs("a"), UnitValue{}},
+                                    {Pbs("c"), UnitValue{}},
+                                }),
           "packed set erased ToVector sorted");
 #ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
   Require(tree.DebugValidateInvariantsForTest(), "packed set tree invariants");
@@ -544,9 +548,9 @@ void TestPackedStringBlockTreeSetBehavior() {
 
 void TestPackedStringBlockTreeManySplitBlocks() {
   using PackedString = immutable_container::PackedString;
-  using Tree = immutable_container::ImmutableBlockTree<
-      PackedString, PackedString, std::less<PackedString>,
-      immutable_container::NonAtomicRefCount, 512>;
+  using Tree =
+      immutable_container::ImmutableBlockTree<PackedString, PackedString, std::less<PackedString>,
+                                              immutable_container::NonAtomicRefCount, 512>;
 
   Tree tree;
   std::map<PackedString, PackedString> expected;
@@ -610,9 +614,9 @@ void TestPackedStringBlockTreeManySplitBlocks() {
 
 void TestPackedStringBlockTreeUpdateCanSplitBlock() {
   using PackedString = immutable_container::PackedString;
-  using Tree = immutable_container::ImmutableBlockTree<
-      PackedString, PackedString, std::less<PackedString>,
-      immutable_container::NonAtomicRefCount, 1024>;
+  using Tree =
+      immutable_container::ImmutableBlockTree<PackedString, PackedString, std::less<PackedString>,
+                                              immutable_container::NonAtomicRefCount, 1024>;
 
   Tree insert_tree;
   insert_tree = *insert_tree.Insert(Pbs("a"), RepeatedPackedString('a', 50));
@@ -657,41 +661,35 @@ void TestBlockTreeForEachOnEmptyTreeDoesNothing() {
 
 void TestBlockTreeForEachVisitsAllInAscendingOrder() {
   using Tree = immutable_container::ImmutableBlockTree<int, std::string>;
-  const auto tree = BuildTree<Tree>(
-      {{3, "c"}, {1, "a"}, {4, "d"}, {5, "e"}, {2, "b"}});
+  const auto tree = BuildTree<Tree>({{3, "c"}, {1, "a"}, {4, "d"}, {5, "e"}, {2, "b"}});
   std::vector<std::pair<int, std::string>> seen;
-  tree.ForEach([&seen](const int& key, const std::string& value) {
-    seen.emplace_back(key, value);
-  });
+  tree.ForEach(
+      [&seen](const int& key, const std::string& value) { seen.emplace_back(key, value); });
   RequireEqual(seen.size(), std::size_t{5}, "block tree ForEach visits every key once");
   Require(seen == tree.ToVector(), "block tree ForEach output matches ToVector");
 }
 
 void TestBlockTreeForEachUntilStopsOnFalse() {
   using Tree = immutable_container::ImmutableBlockTree<int, std::string>;
-  const auto tree = BuildTree<Tree>(
-      {{1, "a"}, {2, "b"}, {3, "c"}, {4, "d"}, {5, "e"}});
+  const auto tree = BuildTree<Tree>({{1, "a"}, {2, "b"}, {3, "c"}, {4, "d"}, {5, "e"}});
 
   std::vector<int> seen_full;
-  const bool full_walk = tree.ForEachUntil(
-      [&seen_full](const int& key, const std::string&) {
-        seen_full.push_back(key);
-        return true;
-      });
+  const bool full_walk = tree.ForEachUntil([&seen_full](const int& key, const std::string&) {
+    seen_full.push_back(key);
+    return true;
+  });
   Require(full_walk, "block tree ForEachUntil returns true on full walk");
   RequireEqual(seen_full.size(), std::size_t{5}, "block tree ForEachUntil visits all on true");
 
   std::vector<int> seen_stopped;
-  const bool stopped = tree.ForEachUntil(
-      [&seen_stopped](const int& key, const std::string&) {
-        seen_stopped.push_back(key);
-        return key < 3;
-      });
+  const bool stopped = tree.ForEachUntil([&seen_stopped](const int& key, const std::string&) {
+    seen_stopped.push_back(key);
+    return key < 3;
+  });
   Require(!stopped, "block tree ForEachUntil returns false when stopped");
   RequireEqual(seen_stopped.size(), std::size_t{3},
                "block tree ForEachUntil stops immediately after false");
-  RequireEqual(seen_stopped.back(), 3,
-               "block tree ForEachUntil includes the stopping key");
+  RequireEqual(seen_stopped.back(), 3, "block tree ForEachUntil includes the stopping key");
 }
 
 void TestBlockTreeForEachAcrossBlockBoundariesPreservesOrder() {
@@ -708,9 +706,7 @@ void TestBlockTreeForEachAcrossBlockBoundariesPreservesOrder() {
 
   std::vector<int> seen_keys;
   seen_keys.reserve(2000);
-  tree.ForEach([&seen_keys](const int& key, const std::string&) {
-    seen_keys.push_back(key);
-  });
+  tree.ForEach([&seen_keys](const int& key, const std::string&) { seen_keys.push_back(key); });
   RequireEqual(seen_keys.size(), std::size_t{2000},
                "ForEach visits all 2000 entries across blocks");
   for (std::size_t i = 0; i < seen_keys.size(); ++i) {
@@ -730,9 +726,8 @@ void TestBlockTreeForEachWithPackedStringKeys() {
   }
   std::vector<std::pair<PackedString, int>> seen;
   seen.reserve(200);
-  tree.ForEach([&seen](const PackedString& key, const int& value) {
-    seen.emplace_back(key, value);
-  });
+  tree.ForEach(
+      [&seen](const PackedString& key, const int& value) { seen.emplace_back(key, value); });
   Require(seen == tree.ToVector(),
           "ForEach with PackedString keys matches ToVector ordering and contents");
 }

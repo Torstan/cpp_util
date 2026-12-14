@@ -28,13 +28,11 @@ struct CompactLayout {
   static constexpr bool kHash = std::is_same_v<Value, PackedString>;
   static constexpr bool kScores = std::is_same_v<Value, double>;
   static_assert(kHash || kScores || std::is_same_v<Value, UnitValue>);
-  static_assert(std::is_same_v<Offset, std::uint16_t> ||
-                std::is_same_v<Offset, std::uint32_t>);
+  static_assert(std::is_same_v<Offset, std::uint16_t> || std::is_same_v<Offset, std::uint32_t>);
 
   static constexpr std::size_t kStringsPerEntry = kHash ? 2 : 1;
   static constexpr std::size_t kScoreBytes = kScores ? sizeof(double) : 0;
-  static constexpr std::size_t kBytesPerEntry =
-      kStringsPerEntry * sizeof(Offset) + kScoreBytes;
+  static constexpr std::size_t kBytesPerEntry = kStringsPerEntry * sizeof(Offset) + kScoreBytes;
 
   using ViewValue = std::conditional_t<kHash, std::string_view, Value>;
   using EntryView = std::pair<std::string_view, ViewValue>;
@@ -67,8 +65,10 @@ struct CompactLayout {
   static std::optional<std::size_t> AllocationBytes(std::size_t count,
                                                     std::size_t arena_size) noexcept {
     constexpr std::size_t base = HeaderBytes + sizeof(Offset);
-    if (arena_size > std::numeric_limits<Offset>::max() || arena_size > MaxBytes - base ||
-        count > (MaxBytes - base - arena_size) / kBytesPerEntry) {
+    constexpr std::size_t kOffsetMax = std::numeric_limits<Offset>::max();
+    constexpr std::size_t kMaxArena =
+        (MaxBytes - base < kOffsetMax) ? (MaxBytes - base) : kOffsetMax;
+    if (arena_size > kMaxArena || count > (MaxBytes - base - arena_size) / kBytesPerEntry) {
       return std::nullopt;
     }
     return base + count * kBytesPerEntry + arena_size;
@@ -88,7 +88,7 @@ struct CompactLayout {
   // its address in bytes; typed pointer arithmetic stays within its own array.
   template <typename T>
   static const T* Region(const void* base, std::size_t offset) noexcept {
-    return reinterpret_cast<const T*>(reinterpret_cast<std::uintptr_t>(base) + offset);
+    return reinterpret_cast<const T*>(static_cast<const char*>(base) + offset);
   }
 
   template <typename T>
@@ -96,15 +96,13 @@ struct CompactLayout {
     return ::new (const_cast<T*>(Region<T>(base, offset))) T[count];
   }
 
-  static std::string_view StringAt(const void* base, std::size_t count,
-                                   std::size_t slot) noexcept {
+  static std::string_view StringAt(const void* base, std::size_t count, std::size_t slot) noexcept {
     const Offset* offsets = Region<Offset>(base, OffsetsStart(count));
     return {Region<char>(base, ArenaStart(count)) + offsets[slot],
             static_cast<std::size_t>(offsets[slot + 1] - offsets[slot])};
   }
 
-  static std::string_view KeyAt(const void* base, std::size_t count,
-                                std::size_t i) noexcept {
+  static std::string_view KeyAt(const void* base, std::size_t count, std::size_t i) noexcept {
     return StringAt(base, count, i * kStringsPerEntry);
   }
 
@@ -112,11 +110,13 @@ struct CompactLayout {
     return Region<double>(base, HeaderBytes) + i;
   }
 
-  static EntryView EntryAt(const void* base, std::size_t count,
-                           std::size_t i) noexcept {
-    if constexpr (kHash) return {KeyAt(base, count, i), StringAt(base, count, i * kStringsPerEntry + 1)};
-    else if constexpr (kScores) return {KeyAt(base, count, i), *ScoreAt(base, i)};
-    else return {KeyAt(base, count, i), UnitValue{}};
+  static EntryView EntryAt(const void* base, std::size_t count, std::size_t i) noexcept {
+    if constexpr (kHash)
+      return {KeyAt(base, count, i), StringAt(base, count, i * kStringsPerEntry + 1)};
+    else if constexpr (kScores)
+      return {KeyAt(base, count, i), *ScoreAt(base, i)};
+    else
+      return {KeyAt(base, count, i), UnitValue{}};
   }
 
   static PackedString Borrow(std::string_view s) noexcept {
@@ -151,8 +151,10 @@ struct CompactLayout {
     } else {
       while (first < last) {
         const std::size_t mid = first + (last - first) / 2;
-        if (before(mid)) first = mid + 1;
-        else last = mid;
+        if (before(mid))
+          first = mid + 1;
+        else
+          last = mid;
       }
     }
     if (first == count) return {first, false};
@@ -184,9 +186,8 @@ struct CompactLayout {
     return {offsets, arena, scores, total_bytes - prefix};
   }
 
-  static void SpliceTail(const void* src, std::size_t old_count, std::size_t old_bytes,
-                         Writer& dst, std::size_t at, bool found,
-                         const EntryView* replacement) {
+  static void SpliceTail(const void* src, std::size_t old_count, std::size_t old_bytes, Writer& dst,
+                         std::size_t at, bool found, const EntryView* replacement) {
     const Offset* offsets = Region<Offset>(src, OffsetsStart(old_count));
     const char* arena = Region<char>(src, ArenaStart(old_count));
     const std::size_t first_slot = at * kStringsPerEntry;
@@ -236,8 +237,10 @@ class alignas(double) alignas(typename RefCountPolicy::Counter)
     : public RefCountPolicy::Counter {
   static constexpr std::size_t kMaxBytes = std::numeric_limits<std::uint32_t>::max();
   // Defer Layout alias until CompactBlock is complete via static methods below.
-  using SelfLayout = detail::CompactLayout<Value, Offset,
-      sizeof(typename RefCountPolicy::Counter) + 2 * sizeof(std::uint32_t), kMaxBytes>;
+  using SelfLayout =
+      detail::CompactLayout<Value, Offset,
+                            sizeof(typename RefCountPolicy::Counter) + 2 * sizeof(std::uint32_t),
+                            kMaxBytes>;
 
  public:
   using ViewValue = typename SelfLayout::ViewValue;
@@ -256,8 +259,7 @@ class alignas(double) alignas(typename RefCountPolicy::Counter)
   // enumerate emits exactly count sorted entries with the precomputed size.
   // The owner exists before invoking it, including when a comparator throws.
   template <typename Enumerate>
-  static SharedPtr<const CompactBlock> Build(std::size_t count,
-                                             std::size_t total_bytes,
+  static SharedPtr<const CompactBlock> Build(std::size_t count, std::size_t total_bytes,
                                              Enumerate&& enumerate) {
     auto alloc = Allocate(count, total_bytes);
     std::size_t index = 0;
@@ -294,7 +296,9 @@ class alignas(double) alignas(typename RefCountPolicy::Counter)
   std::size_t Bytes() const noexcept { return bytes_; }
   std::size_t ArenaSize() const noexcept { return SelfLayout::ArenaSize(Size(), Bytes()); }
 
-  std::string_view KeyAt(std::size_t i) const noexcept { return SelfLayout::KeyAt(this, Size(), i); }
+  std::string_view KeyAt(std::size_t i) const noexcept {
+    return SelfLayout::KeyAt(this, Size(), i);
+  }
 
   template <typename V = Value,
             std::enable_if_t<std::is_same_v<V, Value> && std::is_same_v<V, double>, int> = 0>
@@ -371,7 +375,9 @@ class alignas(double) alignas(typename RefCountPolicy::Counter)
     return {std::move(owner), SelfLayout::InitTail(block, count, total_bytes, prefix)};
   }
 
-  struct Extent { std::size_t bytes; };
+  struct Extent {
+    std::size_t bytes;
+  };
 
   static void* operator new(std::size_t, Extent extent) {
     return ::operator new(extent.bytes, std::align_val_t{alignof(CompactBlock)});

@@ -43,8 +43,7 @@ void stress_mpmc_int() {
   const int total = producers * items_per_producer;
 
   std::vector<std::atomic<int>> seen(total);
-  for (int i = 0; i < total; ++i)
-    seen[i].store(0, std::memory_order_relaxed);
+  for (int i = 0; i < total; ++i) seen[i].store(0, std::memory_order_relaxed);
 
   std::atomic<int> produced{0};
   std::atomic<int> consumed{0};
@@ -54,7 +53,7 @@ void stress_mpmc_int() {
   threads.reserve(producers + consumers);
 
   for (int p = 0; p < producers; ++p) {
-    threads.emplace_back([&q, &produced, p, items_per_producer]() {
+    threads.emplace_back([&q, &produced, p]() {
       const int base = p * items_per_producer;
       for (int i = 0; i < items_per_producer; ++i) {
         q.Enqueue(base + i);
@@ -64,7 +63,7 @@ void stress_mpmc_int() {
   }
 
   for (int c = 0; c < consumers; ++c) {
-    threads.emplace_back([&q, &seen, &consumed, &done, total]() {
+    threads.emplace_back([&q, &seen, &consumed, &done]() {
       int v = -1;
       while (true) {
         if (q.Dequeue(&v)) {
@@ -83,20 +82,17 @@ void stress_mpmc_int() {
     });
   }
 
-  for (int i = 0; i < producers; ++i)
-    threads[i].join();
+  for (int i = 0; i < producers; ++i) threads[i].join();
   done.store(true, std::memory_order_release);
 
-  for (int i = producers; i < static_cast<int>(threads.size()); ++i)
-    threads[i].join();
+  for (int i = producers; i < static_cast<int>(threads.size()); ++i) threads[i].join();
 
   assert(produced.load(std::memory_order_relaxed) == total);
   assert(consumed.load(std::memory_order_relaxed) == total);
-  for (int i = 0; i < total; ++i)
-    assert(seen[i].load(std::memory_order_relaxed) == 1);
+  for (int i = 0; i < total; ++i) assert(seen[i].load(std::memory_order_relaxed) == 1);
 }
 
-} // namespace
+}  // namespace
 
 int main() {
   test_multi_instance_same_thread();

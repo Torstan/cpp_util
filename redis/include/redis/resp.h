@@ -11,7 +11,7 @@
 
 namespace redis {
 
-enum class RespType {
+enum class RespType : std::uint8_t {
   kSimpleString,
   kError,
   kInteger,
@@ -35,7 +35,7 @@ struct RespLimits {
   std::size_t max_depth = 128;
 };
 
-enum class RespStatus {
+enum class RespStatus : std::uint8_t {
   kOk,
   kNeedMore,
   kError,
@@ -81,8 +81,7 @@ inline LineResult ReadLine(std::string_view input, std::size_t begin) noexcept {
   return LineResult{RespStatus::kOk, begin, lf - begin - 1, lf + 1, ""};
 }
 
-inline bool ParseSignedNumber(std::string_view text,
-                              std::int64_t* value) noexcept {
+inline bool ParseSignedNumber(std::string_view text, std::int64_t* value) noexcept {
   if (text.empty()) {
     return false;
   }
@@ -98,9 +97,8 @@ inline bool ParseSignedNumber(std::string_view text,
 
   std::uint64_t magnitude = 0;
   const std::uint64_t limit =
-      negative
-          ? (std::uint64_t{1} << 63)
-          : static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
+      negative ? (std::uint64_t{1} << 63U)
+               : static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
 
   for (; index < text.size(); ++index) {
     const char ch = text[index];
@@ -115,7 +113,7 @@ inline bool ParseSignedNumber(std::string_view text,
   }
 
   if (negative) {
-    if (magnitude == (std::uint64_t{1} << 63)) {
+    if (magnitude == (std::uint64_t{1} << 63U)) {
       *value = std::numeric_limits<std::int64_t>::min();
     } else {
       *value = -static_cast<std::int64_t>(magnitude);
@@ -127,9 +125,8 @@ inline bool ParseSignedNumber(std::string_view text,
 }
 
 inline bool FitsSize(std::int64_t value) noexcept {
-  return value >= 0 &&
-         static_cast<std::uint64_t>(value) <=
-             static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max());
+  return value >= 0 && static_cast<std::uint64_t>(value) <=
+                           static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max());
 }
 
 inline void AppendUnsignedInteger(std::uint64_t value, std::string* out) {
@@ -161,9 +158,8 @@ inline std::size_t DecimalLength(std::size_t value) noexcept {
   return length;
 }
 
-inline RespResult ParseValueAt(std::string_view input, std::size_t pos,
-                               RespValue* target, RespValue* scratch,
-                               std::size_t scratch_capacity,
+inline RespResult ParseValueAt(std::string_view input, std::size_t pos, RespValue* target,
+                               RespValue* scratch, std::size_t scratch_capacity,
                                std::size_t* next_free, RespLimits limits,
                                std::size_t active_array_depth) noexcept {
   if (pos >= input.size()) {
@@ -172,8 +168,7 @@ inline RespResult ParseValueAt(std::string_view input, std::size_t pos,
 
   *target = RespValue{};
   const char prefix = input[pos];
-  if (prefix != '+' && prefix != '-' && prefix != ':' && prefix != '$' &&
-      prefix != '*') {
+  if (prefix != '+' && prefix != '-' && prefix != ':' && prefix != '$' && prefix != '*') {
     return {RespStatus::kError, 0, nullptr, "unknown RESP type"};
   }
   if (prefix == '*') {
@@ -221,8 +216,7 @@ inline RespResult ParseValueAt(std::string_view input, std::size_t pos,
     if (bulk_size > limits.max_bulk_bytes) {
       return {RespStatus::kError, 0, nullptr, "bulk length limit"};
     }
-    if (bulk_size > input.size() - line.next ||
-        input.size() - (line.next + bulk_size) < 2) {
+    if (bulk_size > input.size() - line.next || input.size() - (line.next + bulk_size) < 2) {
       return {RespStatus::kNeedMore, 0, nullptr, ""};
     }
     const std::size_t trailer = line.next + bulk_size;
@@ -298,8 +292,7 @@ inline void PackArrayHeader(std::size_t count, std::string* out) {
 
 inline void PackNullArray(std::string* out) { out->append("*-1\r\n", 5); }
 
-inline void PackCommand(std::initializer_list<std::string_view> args,
-                        std::string* out) {
+inline void PackCommand(std::initializer_list<std::string_view> args, std::string* out) {
   std::size_t additional = 1 + detail::DecimalLength(args.size()) + 2;
   for (std::string_view arg : args) {
     additional += 1 + detail::DecimalLength(arg.size()) + 2 + arg.size() + 2;
@@ -326,17 +319,15 @@ inline RespResult UnpackOne(std::string_view input, RespValue* scratch,
   RespValue* current = &scratch[0];
 
   while (true) {
-    RespResult parsed = detail::ParseValueAt(
-        input, pos, current, scratch, scratch_capacity, &next_free, limits,
-        frame_count);
+    RespResult parsed = detail::ParseValueAt(input, pos, current, scratch, scratch_capacity,
+                                             &next_free, limits, frame_count);
     if (parsed.status != RespStatus::kOk) {
       return parsed;
     }
     pos = parsed.consumed;
 
     if (current->type == RespType::kArray && current->element_count > 0) {
-      frames[frame_count++] =
-          detail::Frame{current->elements, current->element_count, 0};
+      frames[frame_count++] = detail::Frame{current->elements, current->element_count, 0};
       current = frames[frame_count - 1].elements;
       continue;
     }

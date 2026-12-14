@@ -36,9 +36,7 @@ struct AtomicRefCount {
 
     void Retain() const { ref_count_.fetch_add(1, std::memory_order_relaxed); }
 
-    bool Release() const {
-      return ref_count_.fetch_sub(1, std::memory_order_acq_rel) == 1;
-    }
+    bool Release() const { return ref_count_.fetch_sub(1, std::memory_order_acq_rel) == 1; }
 
     std::size_t Load() const { return ref_count_.load(std::memory_order_acquire); }
 

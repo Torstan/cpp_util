@@ -1,7 +1,8 @@
+#include "computational_geometry/range_tree.h"
+
 #include <iostream>
 #include <vector>
 
-#include "computational_geometry/range_tree.h"
 #include "test_utils.h"
 
 namespace cg = computational_geometry;
@@ -9,7 +10,7 @@ namespace cg = computational_geometry;
 using namespace std;
 
 void TestRangeTree() {
-  cout << "\n=== 测试cg::RangeTree类 ===" << endl;
+  cout << "\n=== 测试cg::RangeTree类 ===" << '\n';
 
   vector<int> values = {1, 3, 5, 7, 9, 2, 4, 6, 8, 10};
   cg::RangeTree rt;
@@ -41,10 +42,10 @@ void TestRangeTree() {
 int main() {
   try {
     TestRangeTree();
-    cout << "\nrange_tree_test 通过" << endl;
+    cout << "\nrange_tree_test 通过" << '\n';
     return 0;
   } catch (const exception& e) {
-    cerr << "range_tree_test 异常: " << e.what() << endl;
+    cerr << "range_tree_test 异常: " << e.what() << '\n';
     return 1;
   }
 }

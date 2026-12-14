@@ -1,8 +1,9 @@
-CXX ?= g++
-CXXFLAGS ?= -std=c++17 -O2 -Wall -Wextra -pedantic
-CPPFLAGS ?= -Iinclude -DIMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
+include ../mk/common.mk
 
-BUILD_DIR := build
+CXXFLAGS ?= $(COMMON_CXXFLAGS)
+CPPFLAGS ?= -Iinclude -DIMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
+LDFLAGS ?= $(COMMON_LDFLAGS)
+
 TEST_DIR := tests
 BENCH_DIR := benchmarks
 REPORT_DIR := reports
@@ -24,12 +25,6 @@ BENCH_SRCS := $(filter-out $(STRING_REPORT_BENCH_SRC),$(wildcard $(BENCH_DIR)/*.
 BENCH_BINS := $(patsubst $(BENCH_DIR)/%.cpp,$(BUILD_DIR)/bench_%,$(BENCH_SRCS))
 JEMALLOC_BINS := $(patsubst $(BENCH_DIR)/%.cpp,$(BUILD_DIR)/bench_%_jemalloc,$(BENCH_SRCS))
 HEADERS := $(wildcard include/immutable_container/*.h)
-LINT_CPP_SRCS := $(TEST_SRCS)
-LINT_DIRS := include $(TEST_DIR)
-CLANG_TIDY ?= bash ../scripts/run_clang_tidy_errors.sh
-CLANG_TIDY_FLAGS ?= --warnings-as-errors=clang-analyzer-core.StackAddressEscape
-CPPCHECK ?= bash ../scripts/run_cppcheck_errors.sh
-CPPCHECK_FLAGS ?= --enable=all --std=c++17 -Iinclude --suppress=missingIncludeSystem
 
 .DELETE_ON_ERROR:
 
@@ -43,17 +38,17 @@ $(BUILD_DIR):
 $(REPORT_DIR):
 	mkdir -p $(REPORT_DIR)
 
-$(BUILD_DIR)/%: $(TEST_DIR)/%.cpp $(HEADERS) Makefile | $(BUILD_DIR)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< -o $@
+$(BUILD_DIR)/%: $(TEST_DIR)/%.cpp $(HEADERS) Makefile ../mk/common.mk | $(BUILD_DIR)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< -o $@ $(LDFLAGS)
 
 $(BUILD_DIR)/adaptive_immutable_tree_test: CXXFLAGS += -pthread
 $(BUILD_DIR)/immutable_hash_trie_test: CXXFLAGS += -pthread
 
-$(BUILD_DIR)/bench_%: $(BENCH_DIR)/%.cpp $(HEADERS) Makefile | $(BUILD_DIR)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< -o $@
+$(BUILD_DIR)/bench_%: $(BENCH_DIR)/%.cpp $(HEADERS) Makefile ../mk/common.mk | $(BUILD_DIR)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< -o $@ $(LDFLAGS)
 
-$(BUILD_DIR)/bench_%_jemalloc: $(BENCH_DIR)/%.cpp $(HEADERS) Makefile $(JEMALLOC_STATIC_LIB) | $(BUILD_DIR)
-	$(CXX) $(CPPFLAGS) -I$(JEMALLOC_INCLUDE) -DIMMUTABLE_CONTAINER_USE_JEMALLOC $(CXXFLAGS) $< -o $@ $(JEMALLOC_LOCAL_LIBS)
+$(BUILD_DIR)/bench_%_jemalloc: $(BENCH_DIR)/%.cpp $(HEADERS) Makefile ../mk/common.mk $(JEMALLOC_STATIC_LIB) | $(BUILD_DIR)
+	$(CXX) $(CPPFLAGS) -isystem $(JEMALLOC_INCLUDE) -DIMMUTABLE_CONTAINER_USE_JEMALLOC $(CXXFLAGS) $< -o $@ $(LDFLAGS) $(JEMALLOC_LOCAL_LIBS)
 
 jemalloc: $(JEMALLOC_STATIC_LIB)
 
@@ -83,8 +78,8 @@ $(JEMALLOC_OBJ_DIR)/Makefile: $(JEMALLOC_SUBMODULE_STAMP)
 $(JEMALLOC_STATIC_LIB): $(JEMALLOC_OBJ_DIR)/Makefile
 	$(MAKE) -C $(JEMALLOC_OBJ_DIR) lib/libjemalloc.a
 
-$(STRING_REPORT_BENCH_BIN): $(STRING_REPORT_BENCH_SRC) $(HEADERS) Makefile $(JEMALLOC_STATIC_LIB) | $(BUILD_DIR)
-	$(CXX) $(CPPFLAGS) -I$(JEMALLOC_INCLUDE) -DIMMUTABLE_CONTAINER_USE_JEMALLOC $(CXXFLAGS) $< -o $@ $(JEMALLOC_LOCAL_LIBS)
+$(STRING_REPORT_BENCH_BIN): $(STRING_REPORT_BENCH_SRC) $(HEADERS) Makefile ../mk/common.mk $(JEMALLOC_STATIC_LIB) | $(BUILD_DIR)
+	$(CXX) $(CPPFLAGS) -isystem $(JEMALLOC_INCLUDE) -DIMMUTABLE_CONTAINER_USE_JEMALLOC $(CXXFLAGS) $< -o $@ $(LDFLAGS) $(JEMALLOC_LOCAL_LIBS)
 
 $(STRING_REPORT_RAW): $(STRING_REPORT_BENCH_BIN)
 	@tmp="$(STRING_REPORT_RAW).tmp"; \
@@ -137,25 +132,16 @@ test: all
 
 bench: $(BENCH_BINS)
 	@for bench_bin in $(BENCH_BINS); do \
-		./$$bench_bin; \
+		./$$bench_bin || exit $$?; \
 	done
 
 bench-jemalloc: $(JEMALLOC_BINS)
 	@for bench_bin in $(JEMALLOC_BINS); do \
-		./$$bench_bin; \
+		./$$bench_bin || exit $$?; \
 	done
 
 lint:
-	@if command -v clang-tidy >/dev/null 2>&1; then \
-		$(CLANG_TIDY) $(CLANG_TIDY_FLAGS) $(LINT_CPP_SRCS) -- $(CPPFLAGS) $(CXXFLAGS); \
-	else \
-		echo "clang-tidy not installed; skipping"; \
-	fi
-	@if command -v cppcheck >/dev/null 2>&1; then \
-		$(CPPCHECK) $(CPPCHECK_FLAGS) $(LINT_DIRS); \
-	else \
-		echo "cppcheck not installed; skipping"; \
-	fi
+	bash ../scripts/lint.sh all ../build .
 
 clean:
-	rm -rf $(BUILD_DIR)
+	rm -rf $(SAN_CLEAN_DIRS)

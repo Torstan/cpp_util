@@ -1,3 +1,5 @@
+#include "immutable_container/immutable_hash_trie.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
@@ -11,7 +13,6 @@
 #include <thread>
 #include <vector>
 
-#include "immutable_container/immutable_hash_trie.h"
 #include "immutable_container/imt_map.h"
 #include "immutable_container/imt_set.h"
 
@@ -23,9 +24,13 @@ void Check(bool ok, const char* message) {
 }
 
 struct Counted {
-  struct Counter : AtomicRefCount::Counter {
+  struct Counter {
     Counter() { ++live; }
     ~Counter() { --live; }
+    void Retain() const noexcept { inner_.Retain(); }
+    bool Release() const noexcept { return inner_.Release(); }
+    std::size_t Load() const noexcept { return inner_.Load(); }
+    AtomicRefCount::Counter inner_;
     inline static std::atomic<int> live{0};
   };
 };
@@ -37,7 +42,7 @@ struct ConstantHash {
 struct PrefixCollisionHash {
   std::uint64_t operator()(std::string_view key) const noexcept {
     // Same lower 12 bits (3 levels of 4-bit or 4 levels of 3-bit), distinct upper bits.
-    return (StringHash64{}(key) << 12) | 0x5A3ULL;
+    return (StringHash64{}(key) << 12U) | 0x5A3ULL;
   }
 };
 
@@ -159,6 +164,7 @@ void TestHashCollisions() {
 
     // Erase half in batch and rest one by one (verifying collapse!).
     std::vector<std::string> batch_del;
+    batch_del.reserve(20);
     for (int i = 0; i < 20; ++i) batch_del.push_back("c_" + std::to_string(i));
     h = h.EraseBatch(batch_del.begin(), batch_del.end());
     Check(h.Size() == 21, "batch erase under collision");
@@ -240,6 +246,7 @@ void TestBulkFromEntryViewsAndBatches() {
     // Set InsertBatchViews on trie keeps existing members and ignores duplicates.
     Set s;
     std::vector<std::string> init;
+    init.reserve(100);
     for (int i = 0; i < 100; ++i) init.push_back("m" + std::to_string(i));
     s = s.InsertBatchViews(init.size(), [&](std::size_t i) -> std::string_view { return init[i]; });
     Check(s.Size() == 100 && s.DebugIsTrieForTest(), "set bulk builds trie");
@@ -256,6 +263,7 @@ void TestRandomizedModelEquivalence() {
 
   Check(Counted::Counter::live.load() == 0, "starts clean before randomized test");
   {
+    // NOLINTNEXTLINE(bugprone-random-generator-seed) -- deterministic test seed
     std::mt19937_64 rng(20261210ULL);
     std::map<std::string, std::string> model;
     Hash actual;
@@ -266,8 +274,8 @@ void TestRandomizedModelEquivalence() {
       if (op < 4) {
         // Single SetView
         const std::string k = "f_" + std::to_string(rng() % 400);
-        const std::string v = "v_" + std::to_string(rng() % 10000) + "_" +
-                              std::string(rng() % 30, 'x');
+        const std::string v =
+            "v_" + std::to_string(rng() % 10000) + "_" + std::string(rng() % 30, 'x');
         actual = actual.SetView(k, v);
         model[k] = v;
       } else if (op < 6) {
@@ -328,7 +336,8 @@ void TestRandomizedModelEquivalence() {
 }
 
 void TestConcurrentReadersAndSnapshots() {
-  using Hash = AdaptiveImmutableHash<PackedString, AtomicRefCount, HashTriePolicy<8, 256, 3, 16, 1024>>;
+  using Hash =
+      AdaptiveImmutableHash<PackedString, AtomicRefCount, HashTriePolicy<8, 256, 3, 16, 1024>>;
 
   Hash base;
   for (int i = 0; i < 1000; ++i) {
@@ -347,9 +356,12 @@ void TestConcurrentReadersAndSnapshots() {
 
   std::atomic<bool> failed{false};
   std::vector<std::thread> threads;
+  threads.reserve(4);
   for (int t = 0; t < 4; ++t) {
     threads.emplace_back([&, t]() {
       for (int round = 0; round < 50; ++round) {
+        // Intentionally exercises concurrent refcount copy.
+        // NOLINTNEXTLINE(performance-unnecessary-copy-initialization)
         const Hash snap = versions[(t + round) % versions.size()];
         if (snap.Size() != 1000) {
           failed.store(true);
@@ -391,9 +403,8 @@ void TestBatchCollapseAndImtMapContract() {
   }
   Check(Counted::Counter::live.load() == 0, "zero leaks after batch collapse test");
 
-  using ImtHashMap =
-      ImtMap<PackedString, PackedString, PackedStringLess, NonAtomicRefCount,
-             AdaptiveImmutableHash<PackedString, NonAtomicRefCount>>;
+  using ImtHashMap = ImtMap<PackedString, PackedString, PackedStringLess, NonAtomicRefCount,
+                            AdaptiveImmutableHash<PackedString, NonAtomicRefCount>>;
   static_assert(!HasFindMember<ImtHashMap>::value,
                 "ImtMap<AdaptiveImmutableHash<PackedString>> must not expose Find()");
   ImtHashMap m;

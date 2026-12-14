@@ -1,3 +1,5 @@
+#include "immutable_container/packed_string.h"
+
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -8,8 +10,6 @@
 #include <string_view>
 #include <vector>
 
-#include "immutable_container/packed_string.h"
-
 namespace {
 
 void Require(bool condition, const std::string& message) {
@@ -18,11 +18,10 @@ void Require(bool condition, const std::string& message) {
   }
 }
 
-void RequireEqual(const immutable_container::PackedString& actual,
-                  std::string_view expected, const std::string& message) {
+void RequireEqual(const immutable_container::PackedString& actual, std::string_view expected,
+                  const std::string& message) {
   Require(actual.Size() == expected.size(), message + " size");
-  Require(std::memcmp(actual.Data(), expected.data(), expected.size()) == 0,
-          message + " bytes");
+  Require(std::memcmp(actual.Data(), expected.data(), expected.size()) == 0, message + " bytes");
 }
 
 void TestPackedStringLayoutBudget() {
@@ -47,11 +46,11 @@ void TestPackedStringSixteenByteLayoutBehavior() {
 
   PackedString copied = long_text;
   Require(copied == long_text, "copied long string compares equal");
-  Require(copied.Data() != long_text.Data(),
-          "copied long string owns a distinct buffer");
+  Require(copied.Data() != long_text.Data(), "copied long string owns a distinct buffer");
 
   PackedString moved = std::move(copied);
   Require(moved == long_text, "moved long string keeps content");
+  // NOLINTNEXTLINE(bugprone-use-after-move) -- explicitly verifying moved-from invariant
   Require(copied.Empty(), "moved-from string is empty");
 }
 
@@ -88,16 +87,17 @@ void TestLongStringAndCopyMove() {
 
   immutable_container::PackedString assigned;
   assigned = copy;
+  RequireEqual(copy, long_text, "copy remains intact after copy assignment");
   RequireEqual(assigned, long_text, "copy assignment keeps long bytes");
 
   immutable_container::PackedString move_assigned;
   move_assigned = std::move(assigned);
   RequireEqual(move_assigned, long_text, "move assignment keeps long bytes");
 
-  move_assigned = move_assigned;
+  immutable_container::PackedString& self_reference = move_assigned;
+  move_assigned = self_reference;
   RequireEqual(move_assigned, long_text, "self copy assignment keeps bytes");
 
-  immutable_container::PackedString& self_reference = move_assigned;
   move_assigned = std::move(self_reference);
   RequireEqual(move_assigned, long_text, "self move assignment keeps bytes");
 }

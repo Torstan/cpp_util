@@ -1,3 +1,5 @@
+#include "immutable_container/shared_ptr.h"
+
 #include <atomic>
 #include <iostream>
 #include <stdexcept>
@@ -5,7 +7,6 @@
 #include <utility>
 
 #include "immutable_container/ref_count_policy.h"
-#include "immutable_container/shared_ptr.h"
 
 namespace {
 
@@ -54,6 +55,7 @@ void TestAdoptCopyMoveAndDestruction() {
       Ptr copy = ptr;
       Require(ptr->Load() == 2, "copy construction retains");
       Ptr moved = std::move(copy);
+      // NOLINTNEXTLINE(bugprone-use-after-move) -- explicitly verifying moved-from invariant
       Require(!copy, "move construction clears source");
       Require(ptr->Load() == 2, "move construction does not retain");
       Require(moved->Value() == 7, "moved pointer keeps object");
@@ -83,6 +85,7 @@ void TestAssignmentReleasesOldTarget() {
 
     Ptr third = Ptr::Adopt(new Object(3, &counts));
     second = std::move(third);
+    // NOLINTNEXTLINE(bugprone-use-after-move) -- explicitly verifying moved-from invariant
     Require(!third, "move assignment clears source");
     Require(second->Value() == 3, "move assignment transfers new target");
     Require(counts.destroyed == 1, "old shared target remains alive through first");

@@ -1,3 +1,5 @@
+#include "computational_geometry/kdtree.h"
+
 #include <algorithm>
 #include <cassert>
 #include <chrono>
@@ -5,8 +7,6 @@
 #include <limits>
 #include <random>
 #include <vector>
-
-#include "computational_geometry/kdtree.h"
 
 namespace cg = computational_geometry;
 
@@ -22,29 +22,29 @@ void testPerformance();
 void runAllTests();
 
 int main() {
-  std::cout << "=== KdTree 测试套件 ===" << std::endl;
-  std::cout << "维度: 2, 数据类型: double" << std::endl << std::endl;
+  std::cout << "=== KdTree 测试套件 ===" << '\n';
+  std::cout << "维度: 2, 数据类型: double" << '\n' << '\n';
   runAllTests();
   return 0;
 }
 
 void testBasicOperations() {
-  std::cout << "测试 1: 基本操作测试" << std::endl;
+  std::cout << "测试 1: 基本操作测试" << '\n';
   cg::KdTree<double, 2> tree;
   assert(tree.Empty());
   assert(tree.Size() == 0);
 
-  std::vector<cg::KdPoint<double, 2>> points = {{3.0, 6.0},  {17.0, 15.0}, {13.0, 15.0}, {6.0, 12.0},
-                                           {9.0, 1.0},  {2.0, 7.0},   {10.0, 19.0}};
+  std::vector<cg::KdPoint<double, 2>> points = {{3.0, 6.0}, {17.0, 15.0}, {13.0, 15.0}, {6.0, 12.0},
+                                                {9.0, 1.0}, {2.0, 7.0},   {10.0, 19.0}};
   tree.Build(points);
 
   assert(!tree.Empty());
   assert(tree.Size() == 7);
-  std::cout << "  ✓ 基本操作测试通过" << std::endl;
+  std::cout << "  ✓ 基本操作测试通过" << '\n';
 }
 
 void testPointInitialization() {
-  std::cout << "测试 2: Point初始化测试" << std::endl;
+  std::cout << "测试 2: Point初始化测试" << '\n';
 
   cg::KdPoint<int, 3> short_point{1, 2};
   assert(short_point[0] == 1);
@@ -60,14 +60,15 @@ void testPointInitialization() {
   }
   assert(exception_thrown);
 
-  std::cout << "  ✓ Point初始化测试通过" << std::endl;
+  std::cout << "  ✓ Point初始化测试通过" << '\n';
 }
 
 void testBuildFunction() {
-  std::cout << "测试 3: 构建功能测试" << std::endl;
+  std::cout << "测试 3: 构建功能测试" << '\n';
   cg::KdTree<double, 2> tree;
 
-  std::vector<cg::KdPoint<double, 2>> points = {{1.0, 2.0}, {3.0, 4.0}, {5.0, 6.0}, {7.0, 8.0}, {9.0, 10.0}};
+  std::vector<cg::KdPoint<double, 2>> points = {
+      {1.0, 2.0}, {3.0, 4.0}, {5.0, 6.0}, {7.0, 8.0}, {9.0, 10.0}};
   tree.Build(points);
   assert(tree.Size() == 5);
 
@@ -78,11 +79,11 @@ void testBuildFunction() {
   std::vector<cg::KdPoint<double, 2>> empty_points;
   tree.Build(empty_points);
   assert(tree.Empty());
-  std::cout << "  ✓ 构建功能测试通过" << std::endl;
+  std::cout << "  ✓ 构建功能测试通过" << '\n';
 }
 
 void testInsertFunction() {
-  std::cout << "测试 4: 插入功能测试" << std::endl;
+  std::cout << "测试 4: 插入功能测试" << '\n';
   cg::KdTree<double, 2> tree;
   assert(tree.Empty());
 
@@ -99,14 +100,14 @@ void testInsertFunction() {
   assert(tree.Size() == 2);
   tree.Insert({3.0, 3.0});
   assert(tree.Size() == 3);
-  std::cout << "  ✓ 插入功能测试通过" << std::endl;
+  std::cout << "  ✓ 插入功能测试通过" << '\n';
 }
 
 void testNearestNeighbor() {
-  std::cout << "测试 5: 最近邻搜索测试" << std::endl;
+  std::cout << "测试 5: 最近邻搜索测试" << '\n';
   cg::KdTree<double, 2> tree;
   std::vector<cg::KdPoint<double, 2>> points = {{2.0, 3.0}, {5.0, 4.0}, {9.0, 6.0},
-                                           {4.0, 7.0}, {8.0, 1.0}, {7.0, 2.0}};
+                                                {4.0, 7.0}, {8.0, 1.0}, {7.0, 2.0}};
   tree.Build(points);
 
   cg::KdPoint<double, 2> query1 = {9.0, 2.0};
@@ -140,14 +141,14 @@ void testNearestNeighbor() {
   cg::KdPoint<double, 2> query3 = {7.0, 2.0};
   cg::KdPoint<double, 2> result3 = tree.NearestNeighbor(query3);
   assert(result3 == query3);
-  std::cout << "  ✓ 最近邻搜索测试通过" << std::endl;
+  std::cout << "  ✓ 最近邻搜索测试通过" << '\n';
 }
 
 void testRangeQuery() {
-  std::cout << "测试 6: 范围查询测试" << std::endl;
+  std::cout << "测试 6: 范围查询测试" << '\n';
   cg::KdTree<double, 2> tree;
   std::vector<cg::KdPoint<double, 2>> points = {{1.0, 1.0}, {2.0, 2.0}, {3.0, 3.0}, {4.0, 4.0},
-                                           {5.0, 5.0}, {6.0, 6.0}, {7.0, 7.0}, {8.0, 8.0}};
+                                                {5.0, 5.0}, {6.0, 6.0}, {7.0, 7.0}, {8.0, 8.0}};
   tree.Build(points);
 
   cg::KdPoint<double, 2> min_point = {3.0, 3.0};
@@ -177,14 +178,14 @@ void testRangeQuery() {
   assert(result.size() == 1);
   const cg::KdPoint<double, 2> expected_single{4.0, 4.0};
   assert(result[0] == expected_single);
-  std::cout << "  ✓ 范围查询测试通过" << std::endl;
+  std::cout << "  ✓ 范围查询测试通过" << '\n';
 }
 
 void testKNearestNeighbors() {
-  std::cout << "测试 7: K近邻搜索测试" << std::endl;
+  std::cout << "测试 7: K近邻搜索测试" << '\n';
   cg::KdTree<double, 2> tree;
   std::vector<cg::KdPoint<double, 2>> points = {{1.0, 1.0}, {2.0, 2.0}, {3.0, 3.0}, {4.0, 4.0},
-                                           {5.0, 5.0}, {6.0, 6.0}, {7.0, 7.0}, {8.0, 8.0}};
+                                                {5.0, 5.0}, {6.0, 6.0}, {7.0, 7.0}, {8.0, 8.0}};
   tree.Build(points);
 
   cg::KdPoint<double, 2> query = {4.5, 4.5};
@@ -198,8 +199,9 @@ void testKNearestNeighbors() {
   }
 
   std::vector<std::pair<double, cg::KdPoint<double, 2>>> distances;
+  distances.reserve(points.size());
   for (const auto& p : points) {
-    distances.push_back({query.SquaredDistance(p), p});
+    distances.emplace_back(query.SquaredDistance(p), p);
   }
   std::sort(distances.begin(), distances.end(),
             [](const auto& a, const auto& b) { return a.first < b.first; });
@@ -221,20 +223,22 @@ void testKNearestNeighbors() {
   assert(result.empty());
   result = tree.KNearestNeighbors(query, -1);
   assert(result.empty());
-  std::cout << "  ✓ K近邻搜索测试通过" << std::endl;
+  std::cout << "  ✓ K近邻搜索测试通过" << '\n';
 }
 
 void testEdgeCases() {
-  std::cout << "测试 8: 边界情况测试" << std::endl;
+  std::cout << "测试 8: 边界情况测试" << '\n';
   cg::KdTree<double, 2> tree;
+  bool threw_on_empty = false;
   try {
     cg::KdPoint<double, 2> query = {1.0, 1.0};
     auto result = tree.NearestNeighbor(query);
     (void)result;
-    std::cerr << "  错误：空树的最近邻搜索应该抛出异常" << std::endl;
-    assert(false);
+    std::cerr << "  错误：空树的最近邻搜索应该抛出异常" << '\n';
   } catch (const std::runtime_error&) {
+    threw_on_empty = true;
   }
+  assert(threw_on_empty);
 
   tree.Insert({5.0, 5.0});
   assert(tree.Size() == 1);
@@ -261,11 +265,11 @@ void testEdgeCases() {
   assert(range_result.size() == 4);
   range_result = tree.RangeQuery({-5.0, -5.0}, {-1.0, -1.0});
   assert(range_result.empty());
-  std::cout << "  ✓ 边界情况测试通过" << std::endl;
+  std::cout << "  ✓ 边界情况测试通过" << '\n';
 }
 
 void testPerformance() {
-  std::cout << "测试 9: 性能测试" << std::endl;
+  std::cout << "测试 9: 性能测试" << '\n';
   const int num_points = 10000;
   const int num_queries = 1000;
 
@@ -284,7 +288,7 @@ void testPerformance() {
   tree.Build(points);
   auto end = std::chrono::high_resolution_clock::now();
   const auto build_time = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
-  std::cout << "  构建 " << num_points << " 个点耗时: " << build_time.count() << "ms" << std::endl;
+  std::cout << "  构建 " << num_points << " 个点耗时: " << build_time.count() << "ms" << '\n';
 
   std::vector<cg::KdPoint<double, 2>> queries;
   queries.reserve(num_queries);
@@ -298,31 +302,29 @@ void testPerformance() {
   }
   end = std::chrono::high_resolution_clock::now();
   const auto query_time = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
-  std::cout << "  " << num_queries << " 次最近邻查询耗时: " << query_time.count() << "ms"
-            << std::endl;
-  std::cout << "  平均每次查询耗时: " << query_time.count() * 1000.0 / num_queries << "μs"
-            << std::endl;
-  std::cout << "  ✓ 性能测试完成" << std::endl;
+  std::cout << "  " << num_queries << " 次最近邻查询耗时: " << query_time.count() << "ms" << '\n';
+  std::cout << "  平均每次查询耗时: " << query_time.count() * 1000.0 / num_queries << "μs" << '\n';
+  std::cout << "  ✓ 性能测试完成" << '\n';
 }
 
 void runAllTests() {
   testBasicOperations();
-  std::cout << std::endl;
+  std::cout << '\n';
   testPointInitialization();
-  std::cout << std::endl;
+  std::cout << '\n';
   testBuildFunction();
-  std::cout << std::endl;
+  std::cout << '\n';
   testInsertFunction();
-  std::cout << std::endl;
+  std::cout << '\n';
   testNearestNeighbor();
-  std::cout << std::endl;
+  std::cout << '\n';
   testRangeQuery();
-  std::cout << std::endl;
+  std::cout << '\n';
   testKNearestNeighbors();
-  std::cout << std::endl;
+  std::cout << '\n';
   testEdgeCases();
-  std::cout << std::endl;
+  std::cout << '\n';
   testPerformance();
-  std::cout << std::endl;
-  std::cout << "=== 所有测试通过 ===" << std::endl;
+  std::cout << '\n';
+  std::cout << "=== 所有测试通过 ===" << '\n';
 }
