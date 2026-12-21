@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <functional>
 #include <initializer_list>
 #include <iostream>
 #include <limits>
@@ -70,9 +69,10 @@ template <typename T, int K>
 class KdTree {
  private:
   using DistPoint = std::pair<T, KdPoint<T, K>>;
-  using DistPointQueue =
-      std::priority_queue<DistPoint, std::vector<DistPoint>,
-                          std::function<bool(const DistPoint&, const DistPoint&)>>;
+  struct DistPointLess {
+    bool operator()(const DistPoint& a, const DistPoint& b) const { return a.first < b.first; }
+  };
+  using DistPointQueue = std::priority_queue<DistPoint, std::vector<DistPoint>, DistPointLess>;
 
   struct Node {
     KdPoint<T, K> point;
@@ -120,9 +120,8 @@ class KdTree {
     return node;
   }
 
-  void NearestNeighborRecursive(const Node* node, const KdPoint<T, K>& query, int depth,
+  void NearestNeighborRecursive(const Node* node, const KdPoint<T, K>& query,
                                 KdPoint<T, K>& best_point, T& best_dist) const {
-    (void)depth;
     if (!node) {
       return;
     }
@@ -140,17 +139,16 @@ class KdTree {
     const Node* second_child = (diff < 0) ? node->right.get() : node->left.get();
 
     if (first_child) {
-      NearestNeighborRecursive(first_child, query, depth + 1, best_point, best_dist);
+      NearestNeighborRecursive(first_child, query, best_point, best_dist);
     }
     if (second_child && diff * diff < best_dist) {
-      NearestNeighborRecursive(second_child, query, depth + 1, best_point, best_dist);
+      NearestNeighborRecursive(second_child, query, best_point, best_dist);
     }
   }
 
   void RangeQueryRecursive(const Node* node, const KdPoint<T, K>& min_point,
-                           const KdPoint<T, K>& max_point, int depth,
+                           const KdPoint<T, K>& max_point,
                            std::vector<KdPoint<T, K>>& result) const {
-    (void)depth;
     if (!node) {
       return;
     }
@@ -168,16 +166,15 @@ class KdTree {
 
     const int axis = node->axis;
     if (min_point[axis] <= node->point[axis]) {
-      RangeQueryRecursive(node->left.get(), min_point, max_point, depth + 1, result);
+      RangeQueryRecursive(node->left.get(), min_point, max_point, result);
     }
     if (max_point[axis] >= node->point[axis]) {
-      RangeQueryRecursive(node->right.get(), min_point, max_point, depth + 1, result);
+      RangeQueryRecursive(node->right.get(), min_point, max_point, result);
     }
   }
 
-  void KNearestNeighborsRecursive(const Node* node, const KdPoint<T, K>& query, int k, int depth,
+  void KNearestNeighborsRecursive(const Node* node, const KdPoint<T, K>& query, int k,
                                   DistPointQueue& pq) const {
-    (void)depth;
     if (!node) {
       return;
     }
@@ -196,10 +193,10 @@ class KdTree {
     const Node* second = (diff < 0) ? node->right.get() : node->left.get();
 
     if (first) {
-      KNearestNeighborsRecursive(first, query, k, depth + 1, pq);
+      KNearestNeighborsRecursive(first, query, k, pq);
     }
     if (second && (static_cast<int>(pq.size()) < k || diff * diff < pq.top().first)) {
-      KNearestNeighborsRecursive(second, query, k, depth + 1, pq);
+      KNearestNeighborsRecursive(second, query, k, pq);
     }
   }
 
@@ -228,14 +225,14 @@ class KdTree {
     }
     T best_dist = std::numeric_limits<T>::max();
     KdPoint<T, K> best_point;
-    NearestNeighborRecursive(root_.get(), query, 0, best_point, best_dist);
+    NearestNeighborRecursive(root_.get(), query, best_point, best_dist);
     return best_point;
   }
 
   std::vector<KdPoint<T, K>> RangeQuery(const KdPoint<T, K>& min_point,
                                         const KdPoint<T, K>& max_point) const {
     std::vector<KdPoint<T, K>> result;
-    RangeQueryRecursive(root_.get(), min_point, max_point, 0, result);
+    RangeQueryRecursive(root_.get(), min_point, max_point, result);
     return result;
   }
 
@@ -247,10 +244,9 @@ class KdTree {
       k = static_cast<int>(size_);
     }
 
-    auto comp = [](const DistPoint& a, const DistPoint& b) { return a.first < b.first; };
-    DistPointQueue pq(comp);
+    DistPointQueue pq;
 
-    KNearestNeighborsRecursive(root_.get(), query, k, 0, pq);
+    KNearestNeighborsRecursive(root_.get(), query, k, pq);
 
     std::vector<KdPoint<T, K>> result;
     result.reserve(pq.size());

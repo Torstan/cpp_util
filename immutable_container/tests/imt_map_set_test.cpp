@@ -78,51 +78,29 @@ void RequirePackedMapBehavior(const std::string& label) {
   Require(changed.Contains(Pms("k2")), label + " old version keeps erased k2");
 }
 
-template <typename Set>
-void RequirePackedSetBehavior(const std::string& label) {
-  Set set;
-  const auto one = set.Insert(Pms("k2"));
-  Require(one.has_value(), label + " inserts k2");
-  const auto duplicate = one->Insert(Pms("k2"));
-  Require(!duplicate.has_value(), label + " rejects duplicate insert");
-  const auto added = one->Add(Pms("k1")).Add(Pms("k3")).Add(Pms("k2"));
-  Require(added.Contains(Pms("k1")), label + " contains k1");
-  Require(added.Contains(Pms("k2")), label + " contains k2");
-  Require(added.Contains(Pms("k3")), label + " contains k3");
-  RequireEqual(added.Size(), std::size_t{3}, label + " duplicate Add is idempotent");
-  Require(one->ToVector() == std::vector<immutable_container::PackedString>({Pms("k2")}),
-          label + " chained Add leaves old version unchanged");
-  const auto erased = added.Erase(Pms("k2"));
-  Require(erased.has_value(), label + " erases k2");
-  Require(!erased->Contains(Pms("k2")), label + " erased version misses k2");
-  Require(added.Contains(Pms("k2")), label + " old version keeps k2");
-  Require(added.ToVector() == std::vector<immutable_container::PackedString>({
-                                  Pms("k1"),
-                                  Pms("k2"),
-                                  Pms("k3"),
-                              }),
-          label + " ToVector sorted");
-}
-
-template <typename Set>
-void RequireStringSetBehavior(const std::string& label) {
+template <typename Set, typename MakeKey>
+void RequireSetBehavior(const std::string& label, MakeKey make_key) {
+  using Key = decltype(make_key("k1"));
   Set set;
   Require(set.Empty(), label + " starts empty");
-  const auto with_two = set.Insert("two");
-  Require(with_two.has_value(), label + " inserts missing key");
-  Require(!set.Contains("two"), label + " leaves old version unchanged");
-  Require(with_two->Contains("two"), label + " contains inserted key");
-  const auto duplicate = with_two->Insert("two");
+  const auto one = set.Insert(make_key("k2"));
+  Require(one.has_value(), label + " inserts k2");
+  Require(!set.Contains(make_key("k2")), label + " leaves old version unchanged");
+  const auto duplicate = one->Insert(make_key("k2"));
   Require(!duplicate.has_value(), label + " rejects duplicate insert");
-  const auto added = with_two->Add("one").Add("three").Add("two");
-  const std::vector<std::string> expected = {"one", "three", "two"};
-  std::vector<std::string> sorted_expected = expected;
-  std::sort(sorted_expected.begin(), sorted_expected.end());
-  Require(added.ToVector() == sorted_expected, label + " ToVector returns sorted keys");
-  const auto erased = added.Erase("two");
-  Require(erased.has_value(), label + " erases existing key");
-  Require(added.Contains("two"), label + " leaves pre-erase version unchanged");
-  Require(!erased->Contains("two"), label + " erase removes key in new version");
+  const auto added = one->Add(make_key("k1")).Add(make_key("k3")).Add(make_key("k2"));
+  Require(added.Contains(make_key("k1")), label + " contains k1");
+  Require(added.Contains(make_key("k2")), label + " contains k2");
+  Require(added.Contains(make_key("k3")), label + " contains k3");
+  RequireEqual(added.Size(), std::size_t{3}, label + " duplicate Add is idempotent");
+  Require(one->ToVector() == std::vector<Key>({make_key("k2")}),
+          label + " chained Add leaves old version unchanged");
+  Require(added.ToVector() == std::vector<Key>({make_key("k1"), make_key("k2"), make_key("k3")}),
+          label + " ToVector sorted");
+  const auto erased = added.Erase(make_key("k2"));
+  Require(erased.has_value(), label + " erases k2");
+  Require(!erased->Contains(make_key("k2")), label + " erased version misses k2");
+  Require(added.Contains(make_key("k2")), label + " old version keeps k2");
 }
 
 void TestImtMapEmptyAndStrictUpdates() {
@@ -333,8 +311,9 @@ void TestImtSetStringBackends() {
   using BlockSet = immutable_container::ImtSet<std::string, std::less<std::string>,
                                                immutable_container::NonAtomicRefCount, BlockTree>;
 
-  RequireStringSetBehavior<TreeSet>("tree-backed string ImtSet");
-  RequireStringSetBehavior<BlockSet>("block-tree-backed string ImtSet");
+  const auto make_str = [](const char* s) { return std::string(s); };
+  RequireSetBehavior<TreeSet>("tree-backed string ImtSet", make_str);
+  RequireSetBehavior<BlockSet>("block-tree-backed string ImtSet", make_str);
 }
 
 void TestPackedMapAndSetBackends() {
@@ -384,14 +363,17 @@ void TestPackedMapAndSetBackends() {
     Require(found != nullptr, "packed block-tree ImtMap finds large-value key");
     Require(*found == Pms(value), "packed block-tree ImtMap returns large value");
   }
+#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
   const auto stats = large_values.DebugStatsForTest();
   RequireEqual(stats.entry_count, std::size_t{6},
                "packed block-tree ImtMap debug stats count entries");
   Require(stats.node_count < stats.entry_count,
           "packed block-tree ImtMap packs multiple large values per block");
+#endif
 
-  RequirePackedSetBehavior<TreeSet>("packed tree-backed ImtSet");
-  RequirePackedSetBehavior<BlockSet>("packed block-tree-backed ImtSet");
+  const auto make_packed = [](const char* s) { return Pms(s); };
+  RequireSetBehavior<TreeSet>("packed tree-backed ImtSet", make_packed);
+  RequireSetBehavior<BlockSet>("packed block-tree-backed ImtSet", make_packed);
 }
 
 void TestPackedMapAndSetFindBinaryKeysThroughViews() {

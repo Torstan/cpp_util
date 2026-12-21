@@ -2,7 +2,6 @@
 
 #include <array>
 #include <cstdint>
-#include <cstring>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -88,7 +87,7 @@ void TestUnpackScalarValues() {
   RequireStatus(result.status, redis::RespStatus::kOk, "bulk string status");
   Require(result.value->type == redis::RespType::kBulkString, "bulk type");
   Require(result.value->text.size() == 4, "bulk string size");
-  Require(std::memcmp(result.value->text.data(), input.data() + 4, 4) == 0, "bulk string bytes");
+  Require(result.value->text == std::string_view(bytes + 4, 4), "bulk string bytes");
   Require(result.value->text.data() == input.data() + 4, "bulk string is zero-copy");
 
   input = "$-1\r\n";

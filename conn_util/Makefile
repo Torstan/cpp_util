@@ -19,9 +19,6 @@ HEADERS := $(wildcard include/conn_util/*.h)
 
 all: $(TEST_BINS)
 
-$(BUILD_DIR):
-	mkdir -p $(BUILD_DIR)
-
 $(BUILD_DIR)/%.o: $(SRC_DIR)/%.cpp $(HEADERS) Makefile ../mk/common.mk | $(BUILD_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
@@ -32,11 +29,5 @@ test: all
 	@for test_bin in $(TEST_BINS); do \
 		./$$test_bin || exit $$?; \
 	done
-
-lint:
-	bash ../scripts/lint.sh all ../build .
-
-clean:
-	rm -rf $(SAN_CLEAN_DIRS)
 
 -include $(DEPS)

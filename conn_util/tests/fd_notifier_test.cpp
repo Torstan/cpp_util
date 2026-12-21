@@ -1,6 +1,5 @@
 #include "conn_util/fd_notifier.h"
 
-#include <fcntl.h>
 #include <poll.h>
 #include <unistd.h>
 
@@ -12,35 +11,23 @@
 
 namespace {
 
+using conn_util_test::IsNonBlocking;
 using conn_util_test::Require;
 
-bool IsNonBlocking(int fd) {
-  const int flags = fcntl(fd, F_GETFL, 0);
-  Require(flags >= 0, "fcntl F_GETFL succeeds");
-  return (static_cast<unsigned int>(flags) & static_cast<unsigned int>(O_NONBLOCK)) != 0U;
-}
-
-bool IsReadableNow(int fd) {
+bool IsReadable(int fd, int timeout_ms) {
   pollfd pfd;
   pfd.fd = fd;
   pfd.events = POLLIN;
   pfd.revents = 0;
-  const int result = poll(&pfd, 1, 0);
+  const int result = poll(&pfd, 1, timeout_ms);
   Require(result >= 0, "poll succeeds");
   return result > 0 &&
          (static_cast<unsigned int>(pfd.revents) & static_cast<unsigned int>(POLLIN)) != 0U;
 }
 
-bool BecomesReadable(int fd) {
-  pollfd pfd;
-  pfd.fd = fd;
-  pfd.events = POLLIN;
-  pfd.revents = 0;
-  const int result = poll(&pfd, 1, 1000);
-  Require(result >= 0, "poll with timeout succeeds");
-  return result > 0 &&
-         (static_cast<unsigned int>(pfd.revents) & static_cast<unsigned int>(POLLIN)) != 0U;
-}
+bool IsReadableNow(int fd) { return IsReadable(fd, 0); }
+
+bool BecomesReadable(int fd) { return IsReadable(fd, 1000); }
 
 void RequireOk(const conn_util::Status& status, const std::string& message) {
   Require(status.ok(), message + ": " + status.message());

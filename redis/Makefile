@@ -16,9 +16,6 @@ HEADERS := $(wildcard include/redis/*.h)
 
 all: $(TEST_BINS)
 
-$(BUILD_DIR):
-	mkdir -p $(BUILD_DIR)
-
 $(BUILD_DIR)/%: $(TEST_DIR)/%.cpp $(HEADERS) Makefile ../mk/common.mk | $(BUILD_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< -o $@ $(LDFLAGS)
 
@@ -34,9 +31,3 @@ bench: $(BENCH_BINS)
 	@for bench_bin in $(BENCH_BINS); do \
 		./$$bench_bin || exit $$?; \
 	done
-
-lint:
-	bash ../scripts/lint.sh all ../build .
-
-clean:
-	rm -rf $(SAN_CLEAN_DIRS)

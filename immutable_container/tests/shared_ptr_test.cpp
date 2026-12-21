@@ -1,6 +1,5 @@
 #include "immutable_container/shared_ptr.h"
 
-#include <atomic>
 #include <iostream>
 #include <stdexcept>
 #include <string>

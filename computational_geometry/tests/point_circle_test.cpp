@@ -126,37 +126,31 @@ void TestCollinear() {
 void TestFindMinimumEnclosingCircleThroughThreePoints() {
   cout << "\n=== 测试三点定圆 ===" << '\n';
 
+  cg::Point p1(0, 0);
+  cg::Point p2(2, 0);
+  cg::Point p3(1, 2);
+
+  cg::Circle circle = cg::FindMinimumEnclosingCircleThroughThreePoints(p1, p2, p3);
+
+  AssertEqual(circle.center.X(), 1.0, 1e-9, "三点圆心X");
+  AssertEqual(circle.center.Y(), 0.75, 1e-9, "三点圆心Y");
+
+  AssertTrue(circle.OnBoundary(p1), "点1在圆上");
+  AssertTrue(circle.OnBoundary(p2), "点2在圆上");
+  AssertTrue(circle.OnBoundary(p3), "点3在圆上");
+
+  cg::Point col1(0, 0);
+  cg::Point col2(1, 1);
+  cg::Point col3(2, 2);
+
+  bool exception_thrown = false;
   try {
-    cg::Point p1(0, 0);
-    cg::Point p2(2, 0);
-    cg::Point p3(1, 2);
-
-    cg::Circle circle = cg::FindMinimumEnclosingCircleThroughThreePoints(p1, p2, p3);
-
-    AssertEqual(circle.center.X(), 1.0, 1e-9, "三点圆心X");
-    AssertEqual(circle.center.Y(), 0.75, 1e-9, "三点圆心Y");
-
-    AssertTrue(circle.OnBoundary(p1), "点1在圆上");
-    AssertTrue(circle.OnBoundary(p2), "点2在圆上");
-    AssertTrue(circle.OnBoundary(p3), "点3在圆上");
-
-    cg::Point col1(0, 0);
-    cg::Point col2(1, 1);
-    cg::Point col3(2, 2);
-
-    bool exception_thrown = false;
-    try {
-      cg::Circle invalid_circle =
-          cg::FindMinimumEnclosingCircleThroughThreePoints(col1, col2, col3);
-      (void)invalid_circle;
-    } catch (const cg::GeometryException&) {
-      exception_thrown = true;
-    }
-    AssertTrue(exception_thrown, "共线点抛出异常");
-  } catch (const exception& e) {
-    cerr << "三点定圆测试异常: " << e.what() << '\n';
-    exit(1);
+    cg::Circle invalid_circle = cg::FindMinimumEnclosingCircleThroughThreePoints(col1, col2, col3);
+    (void)invalid_circle;
+  } catch (const cg::GeometryException&) {
+    exception_thrown = true;
   }
+  AssertTrue(exception_thrown, "共线点抛出异常");
 }
 
 void TestMinDisc() {

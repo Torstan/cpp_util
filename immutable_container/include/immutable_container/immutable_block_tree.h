@@ -8,9 +8,7 @@
 #include <limits>
 #include <optional>
 #include <stdexcept>
-#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
-#include <unordered_set>
-#endif
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -50,24 +48,15 @@ class ImmutableBlockTree {
           left(std::move(node_left)),
           right(std::move(node_right)),
           size(node_size),
-          height(node_height) {
-#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
-      ++live_node_count_;
-#endif
-    }
-
-    ~Node() {
-#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
-      --live_node_count_;
-#endif
-    }
-
-#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
-    static std::size_t LiveNodeCountForTest() { return live_node_count_; }
-
-    inline static std::size_t live_node_count_ = 0;
-#endif
+          height(node_height) {}
   };
+
+  static_assert(TargetBlockBytes <= kNodeEnvelopeBytes || kZipListTargetBytes < TargetBlockBytes,
+                "ImmutableBlockTree must compute a reduced ZipList target");
+  static_assert(!(TargetBlockBytes >= 2048 && std::is_same_v<Key, PackedString> &&
+                  std::is_same_v<Value, PackedString>) ||
+                    (sizeof(Node) <= TargetBlockBytes && sizeof(Block) < TargetBlockBytes),
+                "Packed ImmutableBlockTree node must fit TargetBlockBytes");
 
  public:
 #ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
@@ -104,14 +93,16 @@ class ImmutableBlockTree {
   int Height() const { return Height(root_); }
 
   const Value* Find(const Key& key) const {
-    NodePtr node = root_;
-    while (node) {
-      if (Less(key, BlockFrontKey(node->block))) {
-        node = node->left;
-      } else if (Less(BlockBackKey(node->block), key)) {
-        node = node->right;
+    // Borrow nodes via const NodePtr* to avoid per-level Retain/Release without losing
+    // SharedPtr call boundaries during clang-tidy static analysis.
+    const NodePtr* node = &root_;
+    while (*node) {
+      if (Less(key, BlockFrontKey((*node)->block))) {
+        node = &(*node)->left;
+      } else if (Less(BlockBackKey((*node)->block), key)) {
+        node = &(*node)->right;
       } else {
-        return node->block.FindValue(key, comp_);
+        return (*node)->block.FindValue(key, comp_);
       }
     }
     return nullptr;
@@ -120,37 +111,25 @@ class ImmutableBlockTree {
   bool Contains(const Key& key) const { return Find(key) != nullptr; }
 
   std::optional<ImmutableBlockTree> Insert(const Key& key, const Value& value) const {
-    auto new_root = InsertNode(root_, key, value);
-    if (!new_root.has_value()) {
-      return std::nullopt;
-    }
-    return ImmutableBlockTree(*new_root, comp_);
+    return WrapOptional(WriteNode<WriteMode::kInsert>(root_, key, value));
   }
 
   std::optional<ImmutableBlockTree> Update(const Key& key, const Value& value) const {
-    auto new_root = UpdateNode(root_, key, value);
-    if (!new_root.has_value()) {
-      return std::nullopt;
-    }
-    return ImmutableBlockTree(*new_root, comp_);
+    return WrapOptional(WriteNode<WriteMode::kUpdate>(root_, key, value));
   }
 
   std::optional<ImmutableBlockTree> Erase(const Key& key) const {
-    auto new_root = EraseNode(root_, key);
-    if (!new_root.has_value()) {
-      return std::nullopt;
-    }
-    return ImmutableBlockTree(*new_root, comp_);
+    return WrapOptional(EraseNode(root_, key));
   }
 
   ImmutableBlockTree Set(const Key& key, const Value& value) const {
-    return ImmutableBlockTree(SetNode(root_, key, value), comp_);
+    return ImmutableBlockTree(WriteNode<WriteMode::kSet>(root_, key, value), comp_);
   }
 
   std::vector<std::pair<Key, Value>> ToVector() const {
     std::vector<std::pair<Key, Value>> result;
     result.reserve(Size());
-    AppendInOrder(root_, &result);
+    ForEach([&result](const Key& key, const Value& value) { result.emplace_back(key, value); });
     return result;
   }
 
@@ -159,7 +138,10 @@ class ImmutableBlockTree {
   // caller's responsibility. fn is invoked as fn(const Key&, const Value&).
   template <typename F>
   void ForEach(F&& fn) const {
-    ForEachInOrder(root_, fn);
+    ForEachUntil([&fn](const Key& key, const Value& value) {
+      fn(key, value);
+      return true;
+    });
   }
 
   // Like ForEach, but fn returns bool: false short-circuits the walk.
@@ -170,24 +152,6 @@ class ImmutableBlockTree {
   }
 
 #ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
-  long DebugRootUseCountForTest() const { return root_ ? static_cast<long>(root_->Load()) : 0; }
-
-  std::size_t DebugSharedNodeCountForTest(const ImmutableBlockTree& other) const {
-    std::unordered_set<const Node*> other_nodes;
-    CollectNodeAddresses(other.root_, &other_nodes);
-    return CountSharedNodes(root_, other_nodes);
-  }
-
-  static std::size_t DebugLiveNodeCountForTest() { return Node::LiveNodeCountForTest(); }
-
-  static constexpr std::size_t DebugNodeBytesForTest() { return sizeof(Node); }
-
-  static constexpr std::size_t DebugZipListBytesForTest() { return sizeof(Block); }
-
-  static constexpr std::size_t DebugZipListTargetBytesForTest() { return kZipListTargetBytes; }
-
-  static constexpr std::size_t DebugNodeEnvelopeBytesForTest() { return kNodeEnvelopeBytes; }
-
   DebugStats DebugStatsForTest() const {
     DebugStats stats;
     CollectStats(root_, &stats);
@@ -204,7 +168,16 @@ class ImmutableBlockTree {
 #endif
 
  private:
+  enum class WriteMode : std::uint8_t { kInsert, kUpdate, kSet };
+
   ImmutableBlockTree(NodePtr root, Comp comp) : root_(std::move(root)), comp_(std::move(comp)) {}
+
+  std::optional<ImmutableBlockTree> WrapOptional(std::optional<NodePtr> new_root) const {
+    if (!new_root.has_value()) {
+      return std::nullopt;
+    }
+    return ImmutableBlockTree(std::move(*new_root), comp_);
+  }
 
   static int Height(const NodePtr& node) { return node ? node->height : 0; }
 
@@ -252,7 +225,7 @@ class ImmutableBlockTree {
       throw std::length_error("ImmutableBlockTree node size exceeds uint32_t max");
     }
 
-    const std::size_t size = block_size + Size(left) + Size(right);
+    const std::size_t size = block_size + left_size + right_size;
     return NodePtr::Adopt(new Node(std::move(block), std::move(left), std::move(right),
                                    static_cast<std::uint32_t>(size),
                                    static_cast<std::uint16_t>(height)));
@@ -319,18 +292,18 @@ class ImmutableBlockTree {
     return MakeBalanced(std::move(block), std::move(left), std::move(right));
   }
 
-  static NodePtr FindMin(const NodePtr& node) {
-    NodePtr current = node;
+  static const Node* FindMin(const NodePtr& node) noexcept {
+    const Node* current = node.get();
     while (current->left) {
-      current = current->left;
+      current = current->left.get();
     }
     return current;
   }
 
-  static NodePtr FindMax(const NodePtr& node) {
-    NodePtr current = node;
+  static const Node* FindMax(const NodePtr& node) noexcept {
+    const Node* current = node.get();
     while (current->right) {
-      current = current->right;
+      current = current->right.get();
     }
     return current;
   }
@@ -351,7 +324,7 @@ class ImmutableBlockTree {
 
   NodePtr NormalizeNode(Block block, NodePtr left, NodePtr right) const {
     while (left) {
-      NodePtr predecessor = FindMax(left);
+      const Node* predecessor = FindMax(left);
       if (!Block::CanMerge(predecessor->block, block)) {
         break;
       }
@@ -360,7 +333,7 @@ class ImmutableBlockTree {
     }
 
     while (right) {
-      NodePtr successor = FindMin(right);
+      const Node* successor = FindMin(right);
       if (!Block::CanMerge(block, successor->block)) {
         break;
       }
@@ -401,68 +374,73 @@ class ImmutableBlockTree {
                            node->right);
   }
 
-  std::optional<NodePtr> InsertNode(const NodePtr& node, const Key& key, const Value& value) const {
+  template <WriteMode Mode>
+  auto WriteNode(const NodePtr& node, const Key& key, const Value& value) const
+      -> std::conditional_t<Mode == WriteMode::kSet, NodePtr, std::optional<NodePtr>> {
     if (!node) {
-      return MakeNode(Block::FromSortedEntries({Entry{key, value}}), nullptr, nullptr);
+      if constexpr (Mode == WriteMode::kUpdate) {
+        return std::nullopt;
+      } else {
+        return MakeNode(Block::FromSortedEntries({Entry{key, value}}), nullptr, nullptr);
+      }
     }
+
+    auto descend = [&](bool go_left) {
+      const NodePtr& branch = go_left ? node->left : node->right;
+      if (!branch) {
+        if constexpr (Mode == WriteMode::kUpdate) {
+          return std::optional<NodePtr>{std::nullopt};
+        } else {
+          const std::size_t edge_index = go_left ? 0 : node->block.Count();
+          NodePtr updated = InsertInNodeBlock(node, edge_index, key, value);
+          if constexpr (Mode == WriteMode::kSet) {
+            return updated;
+          } else {
+            return std::optional<NodePtr>(std::move(updated));
+          }
+        }
+      }
+
+      auto rebuild = [&](NodePtr&& child) {
+        if constexpr (Mode == WriteMode::kUpdate) {
+          return go_left ? MakeBalanced(node->block, std::move(child), node->right)
+                         : MakeBalanced(node->block, node->left, std::move(child));
+        } else {
+          return go_left ? NormalizeNode(node->block, std::move(child), node->right)
+                         : NormalizeNode(node->block, node->left, std::move(child));
+        }
+      };
+
+      if constexpr (Mode == WriteMode::kSet) {
+        return rebuild(WriteNode<Mode>(branch, key, value));
+      } else {
+        auto next = WriteNode<Mode>(branch, key, value);
+        return next ? std::optional<NodePtr>(rebuild(std::move(*next))) : std::nullopt;
+      }
+    };
 
     if (Less(key, BlockFrontKey(node->block))) {
-      if (!node->left) {
-        return InsertInNodeBlock(node, 0, key, value);
-      }
-      auto new_left = InsertNode(node->left, key, value);
-      if (!new_left.has_value()) {
-        return std::nullopt;
-      }
-      return NormalizeNode(node->block, *new_left, node->right);
+      return descend(true);
     }
-
     if (Less(BlockBackKey(node->block), key)) {
-      if (!node->right) {
-        return InsertInNodeBlock(node, node->block.Count(), key, value);
-      }
-      auto new_right = InsertNode(node->right, key, value);
-      if (!new_right.has_value()) {
-        return std::nullopt;
-      }
-      return NormalizeNode(node->block, node->left, *new_right);
+      return descend(false);
     }
 
     const std::size_t index = node->block.LowerBound(key, comp_);
-    if (index < node->block.Count() && Equivalent(BlockKeyAt(node->block, index), key)) {
-      return std::nullopt;
-    }
-
-    return InsertInNodeBlock(node, index, key, value);
-  }
-
-  std::optional<NodePtr> UpdateNode(const NodePtr& node, const Key& key, const Value& value) const {
-    if (!node) {
-      return std::nullopt;
-    }
-
-    if (Less(key, BlockFrontKey(node->block))) {
-      auto new_left = UpdateNode(node->left, key, value);
-      if (!new_left.has_value()) {
+    const bool found =
+        index < node->block.Count() && Equivalent(BlockKeyAt(node->block, index), key);
+    if (found) {
+      if constexpr (Mode == WriteMode::kInsert) {
         return std::nullopt;
+      } else {
+        return UpdateInNodeBlock(node, index, value);
       }
-      return MakeBalanced(node->block, *new_left, node->right);
     }
-
-    if (Less(BlockBackKey(node->block), key)) {
-      auto new_right = UpdateNode(node->right, key, value);
-      if (!new_right.has_value()) {
-        return std::nullopt;
-      }
-      return MakeBalanced(node->block, node->left, *new_right);
-    }
-
-    const std::size_t index = node->block.LowerBound(key, comp_);
-    if (index == node->block.Count() || !Equivalent(BlockKeyAt(node->block, index), key)) {
+    if constexpr (Mode == WriteMode::kUpdate) {
       return std::nullopt;
+    } else {
+      return InsertInNodeBlock(node, index, key, value);
     }
-
-    return UpdateInNodeBlock(node, index, value);
   }
 
   std::optional<NodePtr> EraseNode(const NodePtr& node, const Key& key) const {
@@ -475,7 +453,7 @@ class ImmutableBlockTree {
       if (!new_left.has_value()) {
         return std::nullopt;
       }
-      return NormalizeNode(node->block, *new_left, node->right);
+      return NormalizeNode(node->block, std::move(*new_left), node->right);
     }
 
     if (Less(BlockBackKey(node->block), key)) {
@@ -483,7 +461,7 @@ class ImmutableBlockTree {
       if (!new_right.has_value()) {
         return std::nullopt;
       }
-      return NormalizeNode(node->block, node->left, *new_right);
+      return NormalizeNode(node->block, node->left, std::move(*new_right));
     }
 
     const std::size_t index = node->block.LowerBound(key, comp_);
@@ -502,67 +480,9 @@ class ImmutableBlockTree {
       return node->left;
     }
 
-    NodePtr successor = FindMin(node->right);
+    const Node* successor = FindMin(node->right);
     NodePtr new_right = EraseMinNode(node->right);
     return NormalizeNode(successor->block, node->left, std::move(new_right));
-  }
-
-  NodePtr SetNode(const NodePtr& node, const Key& key, const Value& value) const {
-    if (!node) {
-      return MakeNode(Block::FromSortedEntries({Entry{key, value}}), nullptr, nullptr);
-    }
-
-    if (Less(key, BlockFrontKey(node->block))) {
-      if (!node->left) {
-        return InsertInNodeBlock(node, 0, key, value);
-      }
-      return NormalizeNode(node->block, SetNode(node->left, key, value), node->right);
-    }
-
-    if (Less(BlockBackKey(node->block), key)) {
-      if (!node->right) {
-        return InsertInNodeBlock(node, node->block.Count(), key, value);
-      }
-      return NormalizeNode(node->block, node->left, SetNode(node->right, key, value));
-    }
-
-    const std::size_t index = node->block.LowerBound(key, comp_);
-    if (index < node->block.Count() && Equivalent(BlockKeyAt(node->block, index), key)) {
-      return UpdateInNodeBlock(node, index, value);
-    }
-
-    return InsertInNodeBlock(node, index, key, value);
-  }
-
-  static void AppendInOrder(const NodePtr& node, std::vector<std::pair<Key, Value>>* result) {
-    if (!node) {
-      return;
-    }
-    AppendInOrder(node->left, result);
-    node->block.AppendTo(result);
-    AppendInOrder(node->right, result);
-  }
-
-  template <typename F>
-  static void ForEachInOrder(const NodePtr& node, F& fn) {
-    if (!node) {
-      return;
-    }
-    ForEachInOrder(node->left, fn);
-    ForEachInBlock(node->block, fn);
-    ForEachInOrder(node->right, fn);
-  }
-
-  template <typename F>
-  static void ForEachInBlock(const Block& block, F& fn) {
-    const std::size_t count = block.Count();
-    for (std::size_t i = 0; i < count; ++i) {
-      // const auto& binds to const Key& for the normal ZipList<K,V>
-      // (zero copy) and lifetime-extends the temporary returned by the
-      // PackedString-specialized ZipList::KeyAtTransient (no extra cost).
-      const auto& key = block.KeyAtTransient(i);
-      fn(key, block.ValueAt(i));
-    }
   }
 
   template <typename F>
@@ -583,6 +503,9 @@ class ImmutableBlockTree {
   static bool ForEachInBlockUntil(const Block& block, F& fn) {
     const std::size_t count = block.Count();
     for (std::size_t i = 0; i < count; ++i) {
+      // const auto& binds to const Key& for the normal ZipList<K,V>
+      // (zero copy) and lifetime-extends the temporary returned by the
+      // PackedString-specialized ZipList::KeyAtTransient (no extra cost).
       const auto& key = block.KeyAtTransient(i);
       if (!fn(key, block.ValueAt(i))) {
         return false;
@@ -661,26 +584,6 @@ class ImmutableBlockTree {
     stats->entry_capacity += node->block.Capacity();
     CollectStats(node->left, stats);
     CollectStats(node->right, stats);
-  }
-
-  static void CollectNodeAddresses(const NodePtr& node,
-                                   std::unordered_set<const Node*>* addresses) {
-    if (!node) {
-      return;
-    }
-    addresses->insert(node.get());
-    CollectNodeAddresses(node->left, addresses);
-    CollectNodeAddresses(node->right, addresses);
-  }
-
-  static std::size_t CountSharedNodes(const NodePtr& node,
-                                      const std::unordered_set<const Node*>& other_nodes) {
-    if (!node) {
-      return 0;
-    }
-    const std::size_t current = other_nodes.count(node.get());
-    return current + CountSharedNodes(node->left, other_nodes) +
-           CountSharedNodes(node->right, other_nodes);
   }
 #endif
 

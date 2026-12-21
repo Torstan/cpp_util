@@ -39,11 +39,7 @@ class LockFreeQueue {
   static constexpr int kCacheLine = 64;
 
   static void ContentionBackoff(int* spins);
-  static bool CompareExchange(std::atomic<CountedPointer>* target, CountedPointer* expected,
-                              CountedPointer desired, std::memory_order success,
-                              std::memory_order failure);
   void RetireNode(Node* node);
-  void DestroyNodes();
 
   alignas(kCacheLine) std::atomic<CountedPointer> head_;
   alignas(kCacheLine) std::atomic<CountedPointer> tail_;
@@ -58,7 +54,21 @@ inline LockFreeQueue::LockFreeQueue() {
   retired_head_.store(nullptr, std::memory_order_relaxed);
 }
 
-inline LockFreeQueue::~LockFreeQueue() { DestroyNodes(); }
+inline LockFreeQueue::~LockFreeQueue() {
+  Node* active = head_.load(std::memory_order_relaxed).ptr;
+  while (active != nullptr) {
+    Node* next = active->next.load(std::memory_order_relaxed).ptr;
+    delete active;
+    active = next;
+  }
+
+  Node* retired = retired_head_.exchange(nullptr, std::memory_order_acq_rel);
+  while (retired != nullptr) {
+    Node* next = retired->gc_next;
+    delete retired;
+    retired = next;
+  }
+}
 
 inline void LockFreeQueue::ContentionBackoff(int* spins) {
   ++(*spins);
@@ -69,12 +79,6 @@ inline void LockFreeQueue::ContentionBackoff(int* spins) {
   } else if ((static_cast<unsigned int>(*spins) & 63U) == 0U) {
     std::this_thread::yield();
   }
-}
-
-inline bool LockFreeQueue::CompareExchange(std::atomic<CountedPointer>* target,
-                                           CountedPointer* expected, CountedPointer desired,
-                                           std::memory_order success, std::memory_order failure) {
-  return target->compare_exchange_weak(*expected, desired, success, failure);
 }
 
 inline void LockFreeQueue::RetireNode(Node* node) {
@@ -94,19 +98,20 @@ inline void LockFreeQueue::Enqueue(int value) {
     CountedPointer next = tail.ptr->next.load(std::memory_order_acquire);
     if (tail == tail_.load(std::memory_order_acquire)) {
       if (next.ptr == nullptr) {
-        if (CompareExchange(&tail.ptr->next, &next, CountedPointer{node, next.count + 1},
-                            std::memory_order_release, std::memory_order_acquire)) {
+        if (tail.ptr->next.compare_exchange_weak(next, CountedPointer{node, next.count + 1},
+                                                 std::memory_order_release,
+                                                 std::memory_order_acquire)) {
           break;
         }
       } else {
-        CompareExchange(&tail_, &tail, CountedPointer{next.ptr, tail.count + 1},
-                        std::memory_order_release, std::memory_order_relaxed);
+        tail_.compare_exchange_weak(tail, CountedPointer{next.ptr, tail.count + 1},
+                                    std::memory_order_release, std::memory_order_relaxed);
       }
     }
     ContentionBackoff(&spins);
   }
-  CompareExchange(&tail_, &tail, CountedPointer{node, tail.count + 1}, std::memory_order_release,
-                  std::memory_order_relaxed);
+  tail_.compare_exchange_weak(tail, CountedPointer{node, tail.count + 1}, std::memory_order_release,
+                              std::memory_order_relaxed);
 }
 
 inline bool LockFreeQueue::Dequeue(int* value) {
@@ -121,12 +126,12 @@ inline bool LockFreeQueue::Dequeue(int* value) {
         if (next.ptr == nullptr) {
           return false;
         }
-        CompareExchange(&tail_, &tail, CountedPointer{next.ptr, tail.count + 1},
-                        std::memory_order_release, std::memory_order_relaxed);
+        tail_.compare_exchange_weak(tail, CountedPointer{next.ptr, tail.count + 1},
+                                    std::memory_order_release, std::memory_order_relaxed);
       } else {
         *value = next.ptr->value;
-        if (CompareExchange(&head_, &head, CountedPointer{next.ptr, head.count + 1},
-                            std::memory_order_acq_rel, std::memory_order_acquire)) {
+        if (head_.compare_exchange_weak(head, CountedPointer{next.ptr, head.count + 1},
+                                        std::memory_order_acq_rel, std::memory_order_acquire)) {
           break;
         }
       }
@@ -135,25 +140,6 @@ inline bool LockFreeQueue::Dequeue(int* value) {
   }
   RetireNode(head.ptr);
   return true;
-}
-
-inline void LockFreeQueue::DestroyNodes() {
-  Node* active = head_.load(std::memory_order_relaxed).ptr;
-  while (active != nullptr) {
-    Node* next = active->next.load(std::memory_order_relaxed).ptr;
-    delete active;
-    active = next;
-  }
-
-  Node* retired = retired_head_.exchange(nullptr, std::memory_order_acq_rel);
-  while (retired != nullptr) {
-    Node* next = retired->gc_next;
-    delete retired;
-    retired = next;
-  }
-
-  head_.store(CountedPointer{nullptr, 0}, std::memory_order_relaxed);
-  tail_.store(CountedPointer{nullptr, 0}, std::memory_order_relaxed);
 }
 
 }  // namespace concurrent_queue

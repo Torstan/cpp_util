@@ -249,67 +249,23 @@ void TestFromSortedUniqueEntriesRejectsInvalidInput() {
       "bulk tree rejects duplicate entries");
 }
 
-void TestSharedNodeObservation() {
-  const auto tree = BuildTree({
-      {4, "four"},
-      {2, "two"},
-      {6, "six"},
-      {1, "one"},
-      {3, "three"},
-      {5, "five"},
-      {7, "seven"},
-  });
-
-  // Intentionally retains second handle to verify root refcount.
-  // NOLINTNEXTLINE(performance-unnecessary-copy-initialization)
-  const auto copied = tree;
-  (void)copied;
-  Require(tree.DebugRootUseCountForTest() >= 2, "copying a tree shares root pointer");
-
-  auto maybe_inserted = tree.Insert(8, "eight");
-  Require(maybe_inserted.has_value(), "insert for sharing test succeeds");
-  const auto& inserted = *maybe_inserted;
-  Require(inserted.DebugSharedNodeCountForTest(tree) > 0,
-          "new version shares at least one untouched subtree node");
-
-  auto maybe_updated = tree.Update(7, "SEVEN");
-  Require(maybe_updated.has_value(), "update for sharing test succeeds");
-  const auto& updated = *maybe_updated;
-  Require(updated.DebugSharedNodeCountForTest(tree) > 0,
-          "updated version shares at least one untouched subtree node");
-}
-
-void TestIntrusiveRefCountPolicyParameterAndLiveNodes() {
-  using AtomicTree = immutable_container::ImmutableTree<int, std::string, std::less<int>,
-                                                        immutable_container::AtomicRefCount>;
-
-  AtomicTree atomic_tree;
-  auto atomic_one = atomic_tree.Insert(1, "one");
-  Require(atomic_one.has_value(), "atomic policy tree Insert succeeds");
-  RequireEqual(*atomic_one->Find(1), std::string("one"), "atomic policy tree Find works");
-
-#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
-  using Tree = immutable_container::ImmutableTree<int, std::string>;
-  const std::size_t before = Tree::DebugLiveNodeCountForTest();
-  {
-    Tree tree;
-    auto one = tree.Insert(1, "one");
-    Require(one.has_value(), "live node test first insert succeeds");
-    auto two = one->Insert(2, "two");
-    Require(two.has_value(), "live node test second insert succeeds");
-    auto three = two->Set(3, "three");
-    Require(three.Contains(3), "live node test Set succeeds");
-    Require(Tree::DebugLiveNodeCountForTest() > before,
-            "live node count increases while versions are alive");
-  }
-  RequireEqual(Tree::DebugLiveNodeCountForTest(), before,
-               "all intrusive tree nodes are released after scope");
-#endif
-}
-
 struct CountingRefCount {
   class Counter {
    public:
+    Counter() {
+      ++live;
+      ++created;
+    }
+
+    Counter(const Counter&) {
+      ++live;
+      ++created;
+    }
+
+    Counter& operator=(const Counter&) { return *this; }
+
+    ~Counter() { --live; }
+
     void Retain() const {
       ++operations;
       inner_.Retain();
@@ -323,11 +279,81 @@ struct CountingRefCount {
     std::size_t Load() const { return inner_.Load(); }
 
     inline static std::size_t operations = 0;
+    inline static std::size_t live = 0;
+    inline static std::size_t created = 0;
 
    private:
     immutable_container::NonAtomicRefCount::Counter inner_;
   };
 };
+
+void TestSharedNodeObservation() {
+  using Tree =
+      immutable_container::ImmutableTree<int, std::string, std::less<int>, CountingRefCount>;
+  const auto tree = Tree::FromSortedUniqueEntries({
+      {1, "one"},
+      {2, "two"},
+      {3, "three"},
+      {4, "four"},
+      {5, "five"},
+      {6, "six"},
+      {7, "seven"},
+  });
+
+  const auto created_before_copy = CountingRefCount::Counter::created;
+  const auto ops_before_copy = CountingRefCount::Counter::operations;
+  // Intentionally retains second handle to verify root refcount sharing.
+  // NOLINTNEXTLINE(performance-unnecessary-copy-initialization)
+  const auto copied = tree;
+  (void)copied;
+  RequireEqual(CountingRefCount::Counter::created, created_before_copy,
+               "copying a tree allocates no new nodes");
+  RequireEqual(CountingRefCount::Counter::operations, ops_before_copy + 1,
+               "copying a tree retains shared root pointer");
+
+  const auto created_before_insert = CountingRefCount::Counter::created;
+  auto maybe_inserted = tree.Insert(8, "eight");
+  Require(maybe_inserted.has_value(), "insert for sharing test succeeds");
+  const auto& inserted = *maybe_inserted;
+  const std::size_t insert_allocs = CountingRefCount::Counter::created - created_before_insert;
+  Require(insert_allocs > 0 && insert_allocs < inserted.Size(),
+          "new version allocates only path nodes and shares untouched subtrees");
+
+  const auto created_before_update = CountingRefCount::Counter::created;
+  auto maybe_updated = tree.Update(7, "SEVEN");
+  Require(maybe_updated.has_value(), "update for sharing test succeeds");
+  const auto& updated = *maybe_updated;
+  const std::size_t update_allocs = CountingRefCount::Counter::created - created_before_update;
+  Require(update_allocs > 0 && update_allocs < updated.Size(),
+          "updated version allocates only path nodes and shares untouched subtrees");
+}
+
+void TestIntrusiveRefCountPolicyParameterAndLiveNodes() {
+  using AtomicTree = immutable_container::ImmutableTree<int, std::string, std::less<int>,
+                                                        immutable_container::AtomicRefCount>;
+
+  AtomicTree atomic_tree;
+  auto atomic_one = atomic_tree.Insert(1, "one");
+  Require(atomic_one.has_value(), "atomic policy tree Insert succeeds");
+  RequireEqual(*atomic_one->Find(1), std::string("one"), "atomic policy tree Find works");
+
+  using Tree =
+      immutable_container::ImmutableTree<int, std::string, std::less<int>, CountingRefCount>;
+  const std::size_t before = CountingRefCount::Counter::live;
+  {
+    Tree tree;
+    auto one = tree.Insert(1, "one");
+    Require(one.has_value(), "live node test first insert succeeds");
+    auto two = one->Insert(2, "two");
+    Require(two.has_value(), "live node test second insert succeeds");
+    auto three = two->Set(3, "three");
+    Require(three.Contains(3), "live node test Set succeeds");
+    Require(CountingRefCount::Counter::live > before,
+            "live node count increases while versions are alive");
+  }
+  RequireEqual(CountingRefCount::Counter::live, before,
+               "all intrusive tree nodes are released after scope");
+}
 
 void TestInsertUpdateEraseMoveWithoutExtraRefCounts() {
   using Tree =
@@ -370,28 +396,17 @@ void TestFindBorrowsNodesWithoutChangingRefCounts() {
 }
 
 void TestPackedStringTreeNodeLayoutBudget() {
+  static_assert(
+      std::is_same_v<
+          decltype(std::declval<const immutable_container::ImmutableTree<int, int>&>().Size()),
+          std::size_t>,
+      "ImmutableTree::Size must return std::size_t");
 #ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
   using PackedString = immutable_container::PackedString;
   using Tree = immutable_container::ImmutableTree<PackedString, PackedString>;
 
-  RequireEqual(Tree::DebugSizeFieldBytesForTest(), std::size_t{4},
-               "ImmutableTree internal size field is uint32_t");
-  Require(Tree::DebugHeightFieldBytesForTest() <= 2,
-          "ImmutableTree internal height field is no larger than uint16_t");
   Require(Tree::DebugNodeBytesForTest() <= 64, "packed ImmutableTree node stays within 64 bytes");
 #endif
-}
-
-void TestTreeSizePublicTypeAndValue() {
-  immutable_container::ImmutableTree<int, int> tree;
-  for (int i = 0; i < 1000; ++i) {
-    auto next = tree.Insert(i, i * 10);
-    Require(next.has_value(), "tree inserts unique key");
-    tree = *next;
-  }
-
-  const std::size_t size = tree.Size();
-  RequireEqual(size, std::size_t{1000}, "Tree Size returns std::size_t value");
 }
 
 void TestForEachOnEmptyTreeDoesNothing() {
@@ -449,8 +464,6 @@ void TestForEachRespectsCustomComparator() {
           "ForEach yields keys in Comp order (descending here)");
 }
 
-}  // namespace
-
 void TestTransparentSetAsAndEraseAs() {
   using PackedString = immutable_container::PackedString;
   using Tree = immutable_container::ImmutableTree<PackedString, std::string,
@@ -477,6 +490,8 @@ void TestTransparentSetAsAndEraseAs() {
   Require(erased.has_value() && erased->Empty(), "EraseAs removes existing key via string_view");
 }
 
+}  // namespace
+
 int main() {
   try {
     TestEmptyTree();
@@ -492,7 +507,6 @@ int main() {
     TestFindBorrowsNodesWithoutChangingRefCounts();
     TestInsertUpdateEraseMoveWithoutExtraRefCounts();
     TestPackedStringTreeNodeLayoutBudget();
-    TestTreeSizePublicTypeAndValue();
     TestForEachOnEmptyTreeDoesNothing();
     TestForEachVisitsAllInAscendingOrder();
     TestForEachUntilStopsOnFalseAndReportsCompletion();

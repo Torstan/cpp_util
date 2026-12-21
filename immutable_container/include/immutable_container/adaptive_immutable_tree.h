@@ -153,31 +153,30 @@ struct AdaptiveMoveAssign<Base, false> : Base {
   AdaptiveMoveAssign& operator=(AdaptiveMoveAssign&&) = delete;
 };
 
+template <typename Policy>
+using CompactOffset =
+    std::conditional_t<(Policy::kMaxBytes <= UINT16_MAX), std::uint16_t, std::uint32_t>;
+
+template <typename Key, typename Value, typename Comp, typename RefCountPolicy, typename Policy>
+using AdaptiveTreeBase = AdaptiveMoveAssign<
+    AdaptiveCopyAssign<
+        AdaptiveStorage<CompactBlock<Key, Value, RefCountPolicy, CompactOffset<Policy>>,
+                        ImmutableTree<Key, Value, Comp, RefCountPolicy>, Comp>,
+        std::is_copy_assignable_v<Comp>>,
+    std::is_move_assignable_v<Comp>>;
+
 }  // namespace detail
 
 template <typename Key, typename Value, typename Comp = PackedStringLess,
           typename RefCountPolicy = NonAtomicRefCount, typename Policy = CompactPolicy<>>
 class AdaptiveImmutableTree
-    : private detail::AdaptiveMoveAssign<
-          detail::AdaptiveCopyAssign<
-              detail::AdaptiveStorage<
-                  CompactBlock<Key, Value, RefCountPolicy,
-                               std::conditional_t<(Policy::kMaxBytes <= UINT16_MAX), std::uint16_t,
-                                                  std::uint32_t>>,
-                  ImmutableTree<Key, Value, Comp, RefCountPolicy>, Comp>,
-              std::is_copy_assignable_v<Comp>>,
-          std::is_move_assignable_v<Comp>> {
+    : private detail::AdaptiveTreeBase<Key, Value, Comp, RefCountPolicy, Policy> {
   using Tree = ImmutableTree<Key, Value, Comp, RefCountPolicy>;
-  using Offset =
-      std::conditional_t<(Policy::kMaxBytes <= UINT16_MAX), std::uint16_t, std::uint32_t>;
-  using Block = CompactBlock<Key, Value, RefCountPolicy, Offset>;
+  using Block = CompactBlock<Key, Value, RefCountPolicy, detail::CompactOffset<Policy>>;
   using BlockPtr = SharedPtr<const Block>;
   using ViewVal = typename Block::ViewValue;
   using EntryView = typename Block::EntryView;
-  using StorageBase = detail::AdaptiveStorage<Block, Tree, Comp>;
-  using Base = detail::AdaptiveMoveAssign<
-      detail::AdaptiveCopyAssign<StorageBase, std::is_copy_assignable_v<Comp>>,
-      std::is_move_assignable_v<Comp>>;
+  using Base = detail::AdaptiveTreeBase<Key, Value, Comp, RefCountPolicy, Policy>;
   using Base::Avl;
   using Base::Compact;
   using Base::Compare;
@@ -195,21 +194,20 @@ class AdaptiveImmutableTree
 
   static AdaptiveImmutableTree FromSortedUniqueEntries(std::vector<Entry> entries,
                                                        Comp comp = Comp{}) {
-    AdaptiveImmutableTree empty(BlockPtr{}, std::move(comp));
-    if (entries.empty()) return empty;
+    if (entries.empty()) return AdaptiveImmutableTree(BlockPtr{}, std::move(comp));
     if (entries.size() <= Policy::kMaxEntries) {
       std::size_t arena = 0;
       for (const Entry& e : entries) arena = AddBytes(arena, Payload(View(e)));
       if (auto bytes = CompactBytes(entries.size(), arena)) {
-        Tree::ValidateSortedUniqueEntries(entries, empty.Compare());
+        Tree::ValidateSortedUniqueEntries(entries, comp);
         auto block = Block::Build(entries.size(), *bytes, [&](auto emit) {
           for (const Entry& e : entries) emit(View(e));
         });
-        return AdaptiveImmutableTree(std::move(block), empty.Compare());
+        return AdaptiveImmutableTree(std::move(block), std::move(comp));
       }
     }
     return AdaptiveImmutableTree(
-        Tree::FromSortedUniqueEntries(std::move(entries), empty.Compare()));
+        Tree::FromSortedUniqueEntries(std::move(entries), std::move(comp)));
   }
 
   // entry_at may be called more than once. Its views borrow input storage for
@@ -437,10 +435,7 @@ class AdaptiveImmutableTree
   explicit AdaptiveImmutableTree(Tree tree) : Base(std::move(tree), tree.Compare()) {}
 
   static std::string_view KeyView(const Key& key) { return key.View(); }
-  template <typename Lookup>
-  static std::string_view KeyView(const Lookup& key) {
-    return detail::StringLookupView(key);
-  }
+  static std::string_view KeyView(std::string_view key) { return key; }
 
   static ViewVal ValueView(const Value& value) {
     if constexpr (std::is_same_v<Value, PackedString>)
@@ -471,16 +466,8 @@ class AdaptiveImmutableTree
     }
   }
 
-  static std::size_t AddBytes(std::size_t a, std::size_t b) {
-    constexpr auto max = std::numeric_limits<std::size_t>::max();
-    return a > max - b ? max : a + b;
-  }
-  static std::size_t Payload(const EntryView& e) {
-    if constexpr (std::is_same_v<Value, PackedString>) {
-      return AddBytes(e.first.size(), e.second.size());
-    }
-    return e.first.size();
-  }
+  static std::size_t AddBytes(std::size_t a, std::size_t b) { return detail::AddBytes(a, b); }
+  static std::size_t Payload(const EntryView& e) { return detail::CompactPayloadBytes<Value>(e); }
   static std::optional<std::size_t> CompactBytes(std::size_t count, std::size_t arena) {
     if (count > Policy::kMaxEntries) return std::nullopt;
     auto bytes = Block::AllocationBytes(count, arena);
@@ -525,7 +512,6 @@ class AdaptiveImmutableTree
     }
 
     const Block* block = Compact();
-    const std::string_view key_view = KeyView(key);
     const auto position = block ? block->LocateAs(Tree::ComparableKey(key), Compare())
                                 : std::pair<std::size_t, bool>{0, false};
     const std::size_t at = position.first;
@@ -534,24 +520,25 @@ class AdaptiveImmutableTree
       return std::nullopt;
     }
     const std::size_t old_count = block ? block->Size() : 0;
-    const std::size_t count = old_count - found + (value != nullptr);
+    const std::size_t count = old_count - found + (op != Op::kErase);
     if (count == 0) return AdaptiveImmutableTree(BlockPtr{}, Compare());
     std::size_t arena = block ? block->ArenaSize() : 0;
     if (found) arena -= Payload(block->EntryAt(at));
     EntryView replacement;
-    if (value) {
+    if constexpr (op != Op::kErase) {
       // Equivalent keys retain their original bytes, as in ImmutableTree::Set.
-      replacement = {found ? block->KeyAt(at) : key_view, ValueView(*value)};
+      replacement = {found ? block->KeyAt(at) : KeyView(key), ValueView(*value)};
       arena = AddBytes(arena, Payload(replacement));
     }
     const auto bytes = CompactBytes(count, arena);
     if (block && bytes) {
       return AdaptiveImmutableTree(
-          block->Splice(at, found, value ? &replacement : nullptr, count, *bytes), Compare());
+          block->Splice(at, found, op != Op::kErase ? &replacement : nullptr, count, *bytes),
+          Compare());
     }
     return Build(count, bytes, [&](auto emit) {
       for (std::size_t i = 0; i < at; ++i) emit(block->EntryAt(i));
-      if (value) emit(replacement);
+      if constexpr (op != Op::kErase) emit(replacement);
       for (std::size_t i = at + found; i < old_count; ++i) emit(block->EntryAt(i));
     });
   }

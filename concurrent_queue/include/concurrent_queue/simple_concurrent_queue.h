@@ -1,10 +1,10 @@
 #pragma once
 
 #include <atomic>
+#include <cassert>
 #include <cstdint>
 #include <new>
 #include <stdexcept>
-#include <thread>
 #include <type_traits>
 #include <utility>
 
@@ -24,14 +24,9 @@ struct SimpleQueueBlock {
   static_assert(!std::is_reference_v<T>, "T must not be a reference type");
 
   alignas(T) std::byte storage[SC_BLOCK_SIZE][sizeof(T)];
-  std::atomic<uint8_t> committed[SC_BLOCK_SIZE];  // 0=not ready, 1=readable
   SimpleQueueBlock* next{nullptr};
-  uint64_t base_index{0};
 
-  explicit SimpleQueueBlock(uint64_t base) : next(nullptr), base_index(base) {
-    for (std::size_t i = 0; i < SC_BLOCK_SIZE; ++i)
-      committed[i].store(0, std::memory_order_relaxed);
-  }
+  SimpleQueueBlock() = default;
 
   T* ptr(std::size_t slot) { return std::launder(reinterpret_cast<T*>(&storage[slot])); }
 
@@ -108,7 +103,7 @@ struct SimpleQueueProducer {
   std::atomic<SimpleQueueProducer*> next_producer{nullptr};
 
   SimpleQueueProducer() {
-    auto* block = new SimpleQueueBlock<T>(0);
+    auto* block = new SimpleQueueBlock<T>();
     tail_block = block;
     block_index.store(0, block);
   }
@@ -185,7 +180,7 @@ class SimpleConcurrentQueue {
           detail::SimpleQueueBlockIndex<T>::MAX_SEGS * detail::SimpleQueueBlockIndex<T>::SEG_SIZE) {
         throw std::runtime_error("SimpleConcurrentQueue: sub-queue capacity exceeded");
       }
-      auto* block = new detail::SimpleQueueBlock<T>(tail);
+      auto* block = new detail::SimpleQueueBlock<T>();
       tail_block->next = block;
       p->tail_block = block;
       tail_block = block;
@@ -193,7 +188,6 @@ class SimpleConcurrentQueue {
     }
 
     tail_block->construct(slot, std::forward<Args>(args)...);
-    tail_block->committed[slot].store(1, std::memory_order_release);
     p->tail_index.store(tail + 1, std::memory_order_release);
   }
 
@@ -279,26 +273,14 @@ class SimpleConcurrentQueue {
       }
     }
 
-    // O(1) block lookup via index.
+    // O(1) block lookup via index. The acquire load of tail_index > my_slot
+    // synchronizes-with the producer's release store after block_index.store
+    // and element construction, so both the block pointer and slot are ready.
     uint64_t block_idx = my_slot / SC_BLOCK_SIZE;
     detail::SimpleQueueBlock<T>* block = p->block_index.load(block_idx);
-
-    // Spin until producer has stored the block (rare: only at block
-    // boundaries).
-    while (!block) {
-      std::this_thread::yield();
-      block = p->block_index.load(block_idx);
-    }
+    assert(block != nullptr);
 
     uint64_t slot_in_block = my_slot & (SC_BLOCK_SIZE - 1);
-
-    // Safety: wait for producer to commit this slot. Needed because
-    // head_index CAS can succeed before the producer's release-store
-    // to committed[] is visible to this consumer thread.
-    int spins = 0;
-    while (block->committed[slot_in_block].load(std::memory_order_acquire) == 0) {
-      if (++spins > 256) std::this_thread::yield();
-    }
 
     T* src = block->ptr(slot_in_block);
     try {

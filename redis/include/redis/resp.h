@@ -68,9 +68,6 @@ struct Frame {
 };
 
 inline LineResult ReadLine(std::string_view input, std::size_t begin) noexcept {
-  if (begin > input.size()) {
-    return LineResult{RespStatus::kNeedMore, begin, 0, begin, ""};
-  }
   const std::size_t lf = input.find('\n', begin);
   if (lf == std::string_view::npos) {
     return LineResult{RespStatus::kNeedMore, begin, 0, input.size(), ""};

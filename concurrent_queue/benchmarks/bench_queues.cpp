@@ -20,7 +20,6 @@
 struct BenchQueue {
   std::mutex m_;
   std::queue<int> q_;
-  void init() {}
   void enqueue(int v) {
     std::lock_guard<std::mutex> lg(m_);
     q_.push(v);
@@ -40,7 +39,6 @@ struct BenchQueue {
 #include "concurrent_queue/two_lock_queue.h"
 struct BenchQueue {
   concurrent_queue::TwoLockQueue q_;
-  void init() {}
   void enqueue(int v) { q_.Enqueue(v); }
   bool dequeue(int* v) { return q_.Dequeue(v); }
   static const char* name() { return "TwoLockQueue"; }
@@ -51,7 +49,6 @@ struct BenchQueue {
 #include "concurrent_queue/lock_free_queue.h"
 struct BenchQueue {
   concurrent_queue::LockFreeQueue q_;
-  void init() {}
   void enqueue(int v) { q_.Enqueue(v); }
   bool dequeue(int* v) { return q_.Dequeue(v); }
   static const char* name() { return "LockFreeQueue"; }
@@ -63,7 +60,6 @@ struct BenchQueue {
 struct BenchQueue {
   // Large bounded capacity to reduce producer backpressure during benchmarks.
   dvyukov::mpmc_bounded_queue<int> q_{1U << 22U};
-  void init() {}
   void enqueue(int v) {
     unsigned int spins = 0;
     while (!q_.enqueue(v)) {
@@ -87,7 +83,6 @@ struct BenchQueue {
 #define VYUKOV_STR(x) VYUKOV_STR_IMPL(x)
 struct BenchQueue {
   concurrent_queue::ShardedVyukovQueue<int, VYUKOV_SHARD_COUNT> q_{1U << 22U};
-  void init() {}
   void enqueue(int v) {
     unsigned int spins = 0;
     while (!q_.Enqueue(v)) {
@@ -112,7 +107,6 @@ struct BenchQueue {
 #include "concurrent_queue/moodycamel.h"
 struct BenchQueue {
   moodycamel::ConcurrentQueue<int> q_;
-  void init() {}
   void enqueue(int v) { q_.enqueue(v); }
   bool dequeue(int* v) { return q_.try_dequeue(*v); }
   static const char* name() { return "Moodycamel"; }
@@ -123,7 +117,6 @@ struct BenchQueue {
 #include <tbb/concurrent_queue.h>
 struct BenchQueue {
   tbb::concurrent_queue<int> q_;
-  void init() {}
   void enqueue(int v) { q_.push(v); }
   bool dequeue(int* v) { return q_.try_pop(*v); }
   static const char* name() { return "TBB"; }
@@ -134,7 +127,6 @@ struct BenchQueue {
 #include "concurrent_queue/simple_concurrent_queue.h"
 struct BenchQueue {
   concurrent_queue::SimpleConcurrentQueue<int> q_;
-  void init() {}
   void enqueue(int v) { q_.Enqueue(v); }
   bool dequeue(int* v) { return q_.Dequeue(v); }
   static const char* name() { return "SimpleConcurrentQueue"; }
@@ -161,7 +153,6 @@ static double tv_to_ms(struct timeval& tv) { return tv.tv_sec * 1000.0 + tv.tv_u
 
 Metrics run_once(int np, int nc, int items_per_p) {
   BenchQueue q;
-  q.init();
   const int total = np * items_per_p;
   std::atomic<int> consumed{0};
   std::atomic<bool> done{false};
@@ -232,7 +223,6 @@ int main(int argc, char* argv[]) {
       if (!parse_positive_int(argv[++i], &rounds)) return 2;
     }
   }
-  if (rounds <= 0) return 2;
 
   double total_wall = 0, total_user = 0, total_sys = 0;
   long peak_rss = 0;

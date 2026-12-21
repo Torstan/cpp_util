@@ -87,8 +87,6 @@ class PackedString {
   }
 
 #ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
-  static constexpr std::size_t DebugInlineCapacityForTest() noexcept { return kInlineCapacity; }
-
   bool DebugIsInlineForTest() const noexcept { return IsShort(); }
 #endif
 

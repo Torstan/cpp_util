@@ -45,23 +45,23 @@ if ! bash "$LINT_SCRIPT" check-format "$GOOD_FMT"; then
   fail "check-format unexpectedly rejected valid formatting"
 fi
 
-# 2. Verify compiler warning flags reject violations and accept clean code.
+# 2. Verify compiler warning flags (sourced from mk/common.mk) reject violations and accept clean code.
 CXX_BIN="${CXX:-c++}"
-WARN_FLAGS=(
-  -std=c++17
-  -fsyntax-only
-  -Wall
-  -Wextra
-  -Wpedantic
-  -Wshadow
-  -Wnon-virtual-dtor
-  -Woverloaded-virtual
-  -Wformat=2
-  -Wimplicit-fallthrough
-  -Wnull-dereference
-  -Wundef
-  -Werror
+WARN_FLAGS_OUTPUT=$(
+  env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL \
+    make -s --no-print-directory -C "$REPO_ROOT" -f - print-strict-warn-flags WERROR=1 <<'EOF'
+include mk/common.mk
+print-strict-warn-flags:
+	@printf '%s\n' $(STRICT_WARN_FLAGS)
+EOF
 )
+WARN_FLAGS=(-std=c++17 -fsyntax-only)
+while IFS= read -r flag; do
+  [ -n "$flag" ] && WARN_FLAGS+=("$flag")
+done <<< "$WARN_FLAGS_OUTPUT"
+if [ "${#WARN_FLAGS[@]}" -le 2 ]; then
+  fail "failed to load STRICT_WARN_FLAGS from mk/common.mk"
+fi
 
 BAD_WARN="$TMP_DIR/bad_warn.cpp"
 GOOD_WARN="$TMP_DIR/good_warn.cpp"

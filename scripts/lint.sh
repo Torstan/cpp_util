@@ -22,55 +22,61 @@ Usage:
 EOF
 }
 
-find_clang_format() {
-  if [ -n "${CLANG_FORMAT:-}" ]; then
-    if [ -x "$CLANG_FORMAT" ] || command -v "$CLANG_FORMAT" >/dev/null 2>&1; then
-      printf '%s\n' "$CLANG_FORMAT"
+find_llvm_tool() {
+  local env_var="$1"
+  local tool_name="$2"
+  local allow_xcrun="$3"
+  local install_hint="$4"
+  local override="${!env_var:-}"
+
+  if [ -n "$override" ]; then
+    if [ -x "$override" ] || command -v "$override" >/dev/null 2>&1; then
+      printf '%s\n' "$override"
       return 0
     fi
-    echo "Error: CLANG_FORMAT='$CLANG_FORMAT' is not executable." >&2
+    echo "Error: ${env_var}='${override}' is not executable.${install_hint}" >&2
     return 1
   fi
 
+  local candidates=(
+    "$(command -v "$tool_name" 2>/dev/null || true)"
+    "/opt/homebrew/opt/llvm/bin/$tool_name"
+    "/usr/local/opt/llvm/bin/$tool_name"
+  )
+  if [ "$allow_xcrun" = "1" ]; then
+    candidates+=("$(xcrun -f "$tool_name" 2>/dev/null || true)")
+  fi
+
   local candidate
-  for candidate in \
-    "$(command -v clang-format 2>/dev/null || true)" \
-    "/opt/homebrew/opt/llvm/bin/clang-format" \
-    "/usr/local/opt/llvm/bin/clang-format" \
-    "$(xcrun -f clang-format 2>/dev/null || true)"; do
+  for candidate in "${candidates[@]}"; do
     if [ -n "$candidate" ] && [ -x "$candidate" ]; then
       printf '%s\n' "$candidate"
       return 0
     fi
   done
 
-  echo "Error: clang-format not found. Install LLVM/clang-format or Xcode Command Line Tools, or set CLANG_FORMAT=/path/to/clang-format." >&2
+  echo "Error: $tool_name not found.${install_hint} Or set ${env_var}=/path/to/${tool_name}." >&2
   return 1
 }
 
+find_clang_format() {
+  find_llvm_tool CLANG_FORMAT clang-format 1 \
+    " Install LLVM/clang-format or Xcode Command Line Tools."
+}
+
 find_clang_tidy() {
-  if [ -n "${CLANG_TIDY:-}" ]; then
-    if [ -x "$CLANG_TIDY" ] || command -v "$CLANG_TIDY" >/dev/null 2>&1; then
-      printf '%s\n' "$CLANG_TIDY"
-      return 0
-    fi
-    echo "Error: CLANG_TIDY='$CLANG_TIDY' is not executable. Install it via 'brew install llvm' (macOS) or 'apt install clang-tidy' (Linux)." >&2
-    return 1
-  fi
+  find_llvm_tool CLANG_TIDY clang-tidy 0 \
+    " Install it via 'brew install llvm' (macOS) or 'apt install clang-tidy' (Linux)."
+}
 
-  local candidate
-  for candidate in \
-    "$(command -v clang-tidy 2>/dev/null || true)" \
-    "/opt/homebrew/opt/llvm/bin/clang-tidy" \
-    "/usr/local/opt/llvm/bin/clang-tidy"; do
-    if [ -n "$candidate" ] && [ -x "$candidate" ]; then
-      printf '%s\n' "$candidate"
-      return 0
-    fi
-  done
-
-  echo "Error: clang-tidy not found. Install it via 'brew install llvm' (macOS) or 'apt install clang-tidy' (Linux), or set CLANG_TIDY=/path/to/clang-tidy." >&2
-  return 1
+load_strict_warn_flags() {
+  local werror="${1:-0}"
+  env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL \
+    make -s --no-print-directory -C "$REPO_ROOT" -f - print-strict-warn-flags "WERROR=$werror" <<'EOF'
+include mk/common.mk
+print-strict-warn-flags:
+	@printf '%s\n' $(STRICT_WARN_FLAGS)
+EOF
 }
 
 detect_jobs() {
@@ -169,8 +175,19 @@ cmd_gen_compdb() {
     sdk_path=$(xcrun --show-sdk-path 2>/dev/null || true)
   fi
 
+  local warn_flags_output
+  warn_flags_output=$(load_strict_warn_flags 0)
+  local warn_flags=()
+  while IFS= read -r flag; do
+    [ -n "$flag" ] && warn_flags+=("$flag")
+  done <<< "$warn_flags_output"
+  if [ "${#warn_flags[@]}" -eq 0 ]; then
+    echo "Error: failed to load STRICT_WARN_FLAGS from mk/common.mk." >&2
+    return 1
+  fi
+
   mkdir -p "$build_dir"
-  python3 - "$REPO_ROOT" "$build_dir" "$cxx_bin" "$sdk_path" <<'PY'
+  python3 - "$REPO_ROOT" "$build_dir" "$cxx_bin" "$sdk_path" "${warn_flags[@]}" <<'PY'
 import glob
 import json
 import os
@@ -178,18 +195,7 @@ import shlex
 import sys
 
 repo_root, build_dir, cxx_bin, sdk_path = sys.argv[1:5]
-warn_flags = [
-    "-Wall",
-    "-Wextra",
-    "-Wpedantic",
-    "-Wshadow",
-    "-Wnon-virtual-dtor",
-    "-Woverloaded-virtual",
-    "-Wformat=2",
-    "-Wimplicit-fallthrough",
-    "-Wnull-dereference",
-    "-Wundef",
-]
+warn_flags = sys.argv[5:]
 
 specs = [
     ("computational_geometry", ["tests/*.cpp"], []),
@@ -230,7 +236,10 @@ with open(out_path, "w", encoding="utf-8") as f:
 PY
 }
 
-cmd_format() {
+run_format_action() {
+  local action="$1"
+  shift
+
   local cf
   cf=$(find_clang_format)
   local files=()
@@ -238,29 +247,21 @@ cmd_format() {
     [ -n "$line" ] && files+=("$line")
   done < <(collect_files_from_targets format "$@")
   if [ "${#files[@]}" -eq 0 ]; then
-    echo "Error: no C++ files matched for formatting." >&2
-    return 1
-  fi
-  "$cf" "--style=file:$REPO_ROOT/.clang-format" -i "${files[@]}"
-}
-
-cmd_check_format() {
-  local cf
-  cf=$(find_clang_format)
-  local files=()
-  while IFS= read -r line; do
-    [ -n "$line" ] && files+=("$line")
-  done < <(collect_files_from_targets format "$@")
-  if [ "${#files[@]}" -eq 0 ]; then
-    echo "Error: no C++ files matched for format check." >&2
+    echo "Error: no C++ files matched for ${action}." >&2
     return 1
   fi
 
-  if ! "$cf" "--style=file:$REPO_ROOT/.clang-format" --dry-run -Werror "${files[@]}"; then
+  if [ "$action" = "formatting" ]; then
+    "$cf" "--style=file:$REPO_ROOT/.clang-format" -i "${files[@]}"
+  elif ! "$cf" "--style=file:$REPO_ROOT/.clang-format" --dry-run -Werror "${files[@]}"; then
     echo "Formatting check failed. Run 'make format' to fix formatting." >&2
     return 1
   fi
 }
+
+cmd_format() { run_format_action formatting "$@"; }
+
+cmd_check_format() { run_format_action "format check" "$@"; }
 
 cmd_check_tidy() {
   local build_dir="${1:-$REPO_ROOT/build}"
@@ -271,10 +272,12 @@ cmd_check_tidy() {
   local ct
   ct=$(find_clang_tidy)
 
-  local resolved_build
-  resolved_build=$(python3 -c 'import os, sys; print(os.path.abspath(sys.argv[1]))' "$build_dir")
-  local default_build
-  default_build=$(python3 -c 'import os, sys; print(os.path.abspath(sys.argv[1]))' "$REPO_ROOT/build")
+  local resolved_paths=()
+  while IFS= read -r line; do
+    resolved_paths+=("$line")
+  done < <(python3 -c 'import os, sys; print(os.path.abspath(sys.argv[1])); print(os.path.abspath(sys.argv[2]))' "$build_dir" "$REPO_ROOT/build")
+  local resolved_build="${resolved_paths[0]}"
+  local default_build="${resolved_paths[1]}"
 
   if [ "$resolved_build" = "$default_build" ]; then
     cmd_gen_compdb "$resolved_build"

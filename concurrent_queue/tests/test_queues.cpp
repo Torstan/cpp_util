@@ -246,6 +246,8 @@ void test_simple_concurrent_queue_multi_instance_isolation() {
   int v = 0;
   assert(q1.Dequeue(&v) && v == 1);
   assert(q2.Dequeue(&v) && v == 2);
+  assert(!q1.Dequeue(&v));
+  assert(!q2.Dequeue(&v));
 
   std::printf("[SimpleConcurrentQueue<int>] test_multi_instance_isolation passed\n");
 }

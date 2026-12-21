@@ -2,30 +2,26 @@
 
 #include <algorithm>
 #include <cassert>
-#include <chrono>
 #include <iostream>
 #include <limits>
-#include <random>
 #include <vector>
 
 namespace cg = computational_geometry;
 
-void testBasicOperations();
-void testPointInitialization();
-void testBuildFunction();
-void testInsertFunction();
-void testNearestNeighbor();
-void testRangeQuery();
-void testKNearestNeighbors();
-void testEdgeCases();
-void testPerformance();
-void runAllTests();
+namespace {
 
-int main() {
-  std::cout << "=== KdTree 测试套件 ===" << '\n';
-  std::cout << "维度: 2, 数据类型: double" << '\n' << '\n';
-  runAllTests();
-  return 0;
+cg::KdPoint<double, 2> BruteForceNearest(const std::vector<cg::KdPoint<double, 2>>& points,
+                                         const cg::KdPoint<double, 2>& query) {
+  double min_dist = std::numeric_limits<double>::max();
+  cg::KdPoint<double, 2> nearest;
+  for (const auto& p : points) {
+    const double dist = query.SquaredDistance(p);
+    if (dist < min_dist) {
+      min_dist = dist;
+      nearest = p;
+    }
+  }
+  return nearest;
 }
 
 void testBasicOperations() {
@@ -113,30 +109,12 @@ void testNearestNeighbor() {
   cg::KdPoint<double, 2> query1 = {9.0, 2.0};
   cg::KdPoint<double, 2> result1 = tree.NearestNeighbor(query1);
   cg::KdPoint<double, 2> expected1 = {8.0, 1.0};
-  double min_dist = std::numeric_limits<double>::max();
-  cg::KdPoint<double, 2> actual_nearest;
-
-  for (const auto& p : points) {
-    const double dist = query1.SquaredDistance(p);
-    if (dist < min_dist) {
-      min_dist = dist;
-      actual_nearest = p;
-    }
-  }
   assert(result1 == expected1);
-  assert(result1 == actual_nearest);
+  assert(result1 == BruteForceNearest(points, query1));
 
   cg::KdPoint<double, 2> query2 = {3.0, 6.0};
   cg::KdPoint<double, 2> result2 = tree.NearestNeighbor(query2);
-  min_dist = std::numeric_limits<double>::max();
-  for (const auto& p : points) {
-    const double dist = query2.SquaredDistance(p);
-    if (dist < min_dist) {
-      min_dist = dist;
-      actual_nearest = p;
-    }
-  }
-  assert(result2 == actual_nearest);
+  assert(result2 == BruteForceNearest(points, query2));
 
   cg::KdPoint<double, 2> query3 = {7.0, 2.0};
   cg::KdPoint<double, 2> result3 = tree.NearestNeighbor(query3);
@@ -268,46 +246,35 @@ void testEdgeCases() {
   std::cout << "  ✓ 边界情况测试通过" << '\n';
 }
 
-void testPerformance() {
-  std::cout << "测试 9: 性能测试" << '\n';
-  const int num_points = 10000;
-  const int num_queries = 1000;
-
-  std::random_device rd;
-  std::mt19937 gen(rd());
-  std::uniform_real_distribution<double> dis(0.0, 1000.0);
-
+void testRandomizedQueriesMatchBruteForce() {
+  std::cout << "测试 9: 多节点暴力对照测试" << '\n';
   std::vector<cg::KdPoint<double, 2>> points;
-  points.reserve(num_points);
-  for (int i = 0; i < num_points; ++i) {
-    points.push_back({dis(gen), dis(gen)});
+  points.reserve(200);
+  for (int i = 0; i < 200; ++i) {
+    const double x = static_cast<double>((i * 73 + 19) % 1000) * 0.5;
+    const double y = static_cast<double>((i * 197 + 41) % 1000) * 0.5;
+    points.push_back({x, y});
   }
 
   cg::KdTree<double, 2> tree;
-  auto start = std::chrono::high_resolution_clock::now();
   tree.Build(points);
-  auto end = std::chrono::high_resolution_clock::now();
-  const auto build_time = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
-  std::cout << "  构建 " << num_points << " 个点耗时: " << build_time.count() << "ms" << '\n';
+  assert(tree.Size() == points.size());
 
-  std::vector<cg::KdPoint<double, 2>> queries;
-  queries.reserve(num_queries);
-  for (int i = 0; i < num_queries; ++i) {
-    queries.push_back({dis(gen), dis(gen)});
+  for (int i = 0; i < 30; ++i) {
+    const cg::KdPoint<double, 2> query{static_cast<double>((i * 131 + 7) % 500),
+                                       static_cast<double>((i * 257 + 13) % 500)};
+    const auto nearest = tree.NearestNeighbor(query);
+    const auto expected = BruteForceNearest(points, query);
+    assert(query.SquaredDistance(nearest) == query.SquaredDistance(expected));
   }
-
-  start = std::chrono::high_resolution_clock::now();
-  for (const auto& query : queries) {
-    tree.NearestNeighbor(query);
-  }
-  end = std::chrono::high_resolution_clock::now();
-  const auto query_time = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
-  std::cout << "  " << num_queries << " 次最近邻查询耗时: " << query_time.count() << "ms" << '\n';
-  std::cout << "  平均每次查询耗时: " << query_time.count() * 1000.0 / num_queries << "μs" << '\n';
-  std::cout << "  ✓ 性能测试完成" << '\n';
+  std::cout << "  ✓ 多节点暴力对照测试通过" << '\n';
 }
 
-void runAllTests() {
+}  // namespace
+
+int main() {
+  std::cout << "=== KdTree 测试套件 ===" << '\n';
+  std::cout << "维度: 2, 数据类型: double" << '\n' << '\n';
   testBasicOperations();
   std::cout << '\n';
   testPointInitialization();
@@ -324,7 +291,8 @@ void runAllTests() {
   std::cout << '\n';
   testEdgeCases();
   std::cout << '\n';
-  testPerformance();
+  testRandomizedQueriesMatchBruteForce();
   std::cout << '\n';
   std::cout << "=== 所有测试通过 ===" << '\n';
+  return 0;
 }

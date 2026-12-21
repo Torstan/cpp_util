@@ -32,9 +32,6 @@ HEADERS := $(wildcard include/immutable_container/*.h)
 
 all: $(TEST_BINS)
 
-$(BUILD_DIR):
-	mkdir -p $(BUILD_DIR)
-
 $(REPORT_DIR):
 	mkdir -p $(REPORT_DIR)
 
@@ -139,9 +136,3 @@ bench-jemalloc: $(JEMALLOC_BINS)
 	@for bench_bin in $(JEMALLOC_BINS); do \
 		./$$bench_bin || exit $$?; \
 	done
-
-lint:
-	bash ../scripts/lint.sh all ../build .
-
-clean:
-	rm -rf $(SAN_CLEAN_DIRS)

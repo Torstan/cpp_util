@@ -21,6 +21,19 @@ namespace immutable_container {
 
 namespace detail {
 
+inline std::size_t AddBytes(std::size_t a, std::size_t b) noexcept {
+  constexpr auto max = std::numeric_limits<std::size_t>::max();
+  return a > max - b ? max : a + b;
+}
+
+template <typename Value, typename EntryView>
+std::size_t CompactPayloadBytes(const EntryView& entry) noexcept {
+  if constexpr (std::is_same_v<Value, PackedString>) {
+    return AddBytes(entry.first.size(), entry.second.size());
+  }
+  return entry.first.size();
+}
+
 // Shared immutable packed tail layout: header, optional double scores, offsets,
 // then concatenated strings. Used by both CompactBlock and Hash-Trie leaves.
 template <typename Value, typename Offset, std::size_t HeaderBytes, std::size_t MaxBytes>

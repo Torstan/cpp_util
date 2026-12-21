@@ -34,7 +34,6 @@ class Segment {
  private:
   Point start_;
   Point end_;
-  mutable double length_cached_ = -1.0;
 
  public:
   Segment(const Point& s, const Point& e) : start_(s), end_(e) {}
@@ -60,12 +59,7 @@ class Segment {
     return t >= 0.0 && t <= 1.0 && IsZero(point.Y() - (start_.Y() + t * dy));
   }
 
-  double Length() const {
-    if (length_cached_ < 0) {
-      length_cached_ = (end_ - start_).Length();
-    }
-    return length_cached_;
-  }
+  double Length() const { return (end_ - start_).Length(); }
 
   double LengthSquared() const { return (end_ - start_).LengthSquared(); }
 
@@ -102,40 +96,32 @@ class Segment {
   }
 
   bool Intersects(const Segment& other) const {
-    const Interval this_x(std::min(start_.X(), end_.X()), std::max(start_.X(), end_.X()));
-    const Interval this_y(std::min(start_.Y(), end_.Y()), std::max(start_.Y(), end_.Y()));
-    const Interval other_x(std::min(other.start_.X(), other.end_.X()),
-                           std::max(other.start_.X(), other.end_.X()));
-    const Interval other_y(std::min(other.start_.Y(), other.end_.Y()),
-                           std::max(other.start_.Y(), other.end_.Y()));
-
-    if (!this_x.Intersects(other_x) || !this_y.Intersects(other_y)) {
+    const double eps = config::kEpsilon;
+    if (std::max(start_.X(), end_.X()) + eps < std::min(other.start_.X(), other.end_.X()) ||
+        std::max(other.start_.X(), other.end_.X()) + eps < std::min(start_.X(), end_.X()) ||
+        std::max(start_.Y(), end_.Y()) + eps < std::min(other.start_.Y(), other.end_.Y()) ||
+        std::max(other.start_.Y(), other.end_.Y()) + eps < std::min(start_.Y(), end_.Y())) {
       return false;
     }
 
-    auto orientation = [](const Point& a, const Point& b, const Point& c) -> int {
-      const double val = (b.Y() - a.Y()) * (c.X() - b.X()) - (b.X() - a.X()) * (c.Y() - b.Y());
-      return CompareDouble(val);
-    };
-
-    const int o1 = orientation(start_, end_, other.start_);
-    const int o2 = orientation(start_, end_, other.end_);
-    const int o3 = orientation(other.start_, other.end_, start_);
-    const int o4 = orientation(other.start_, other.end_, end_);
+    const Position o1 = PointLinePosition(start_, end_, other.start_);
+    const Position o2 = PointLinePosition(start_, end_, other.end_);
+    const Position o3 = PointLinePosition(other.start_, other.end_, start_);
+    const Position o4 = PointLinePosition(other.start_, other.end_, end_);
 
     if (o1 != o2 && o3 != o4) {
       return true;
     }
-    if (o1 == 0 && Contains(other.start_)) {
+    if (o1 == kCollinear && Contains(other.start_)) {
       return true;
     }
-    if (o2 == 0 && Contains(other.end_)) {
+    if (o2 == kCollinear && Contains(other.end_)) {
       return true;
     }
-    if (o3 == 0 && other.Contains(start_)) {
+    if (o3 == kCollinear && other.Contains(start_)) {
       return true;
     }
-    if (o4 == 0 && other.Contains(end_)) {
+    if (o4 == kCollinear && other.Contains(end_)) {
       return true;
     }
     return false;
@@ -200,15 +186,16 @@ inline double Area(const std::vector<Point>& polygon) { return std::abs(SignedAr
 class Polygon {
  private:
   std::vector<Point> vertices_;
-  mutable double area_cached_ = -1.0;
-  mutable bool area_valid_ = false;
+  double area_ = 0.0;
 
  public:
   explicit Polygon(const std::vector<Point>& points) : vertices_(points) {
     if (vertices_.size() >= 3) {
-      if (SignedArea(vertices_) < 0) {
+      const double signed_area = SignedArea(vertices_);
+      if (signed_area < 0) {
         std::reverse(vertices_.begin(), vertices_.end());
       }
+      area_ = std::abs(signed_area);
     }
   }
 
@@ -216,13 +203,7 @@ class Polygon {
   size_t VertexCount() const { return vertices_.size(); }
   const std::vector<Point>& Vertices() const { return vertices_; }
 
-  double Area() const {
-    if (!area_valid_) {
-      area_cached_ = computational_geometry::Area(vertices_);
-      area_valid_ = true;
-    }
-    return area_cached_;
-  }
+  double Area() const { return area_; }
 
   double Perimeter() const {
     if (vertices_.size() < 2) {

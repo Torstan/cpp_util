@@ -18,7 +18,7 @@ tests, and benchmark drivers.
   - Bounded MPMC queue with single global enqueue and dequeue positions.
 - `include/concurrent_queue/sharded_vyukov_queue.h`
   - `concurrent_queue::ShardedVyukovQueue`
-  - Sharded wrapper around an inlined Vyukov bounded queue core.
+  - Sharded wrapper around `dvyukov::mpmc_bounded_queue` shards.
   - Default shard count is `16`.
 - `include/concurrent_queue/moodycamel.h`
   - `moodycamel::ConcurrentQueue`
@@ -27,9 +27,7 @@ tests, and benchmark drivers.
   - `concurrent_queue::SimpleConcurrentQueue`
   - Moodycamel-style MPMC queue with per-producer sub-queues.
 - `tests/test_queues.cpp`
-  - Functional regression tests.
-- `tests/test_simple_concurrent_queue_tsan.cpp`
-  - TSAN regression for `SimpleConcurrentQueue`.
+  - Functional and sanitizer regression tests.
 - `benchmarks/bench_queues.cpp`
   - Benchmark entry used by `Makefile`.
 

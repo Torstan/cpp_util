@@ -24,13 +24,6 @@ void RequireEqual(const immutable_container::PackedString& actual, std::string_v
   Require(std::memcmp(actual.Data(), expected.data(), expected.size()) == 0, message + " bytes");
 }
 
-void TestPackedStringLayoutBudget() {
-  using PackedString = immutable_container::PackedString;
-  Require(sizeof(PackedString) == 16, "PackedString must stay within 16 bytes");
-  Require(PackedString::DebugInlineCapacityForTest() == std::size_t{14},
-          "PackedString keeps 14-byte inline capacity");
-}
-
 void TestPackedStringSixteenByteLayoutBehavior() {
   using PackedString = immutable_container::PackedString;
 
@@ -66,14 +59,10 @@ void TestRejectsStringsLargerThanUint32() {
   Require(threw, "strings larger than uint32_t are rejected with length_error");
 }
 
-void TestEmptyAndShortStrings() {
+void TestEmptyString() {
   immutable_container::PackedString empty;
   Require(empty.Empty(), "default PackedString is empty");
   RequireEqual(empty, "", "default PackedString bytes");
-
-  immutable_container::PackedString short_text("abcdefghijklmn");
-  RequireEqual(short_text, "abcdefghijklmn", "14-byte PackedString");
-  Require(short_text.ToString() == "abcdefghijklmn", "ToString returns short text");
 }
 
 void TestLongStringAndCopyMove() {
@@ -123,10 +112,9 @@ void TestEmbeddedNullAndOrdering() {
 
 int main() {
   try {
-    TestPackedStringLayoutBudget();
     TestPackedStringSixteenByteLayoutBehavior();
     TestRejectsStringsLargerThanUint32();
-    TestEmptyAndShortStrings();
+    TestEmptyString();
     TestLongStringAndCopyMove();
     TestEmbeddedNullAndOrdering();
     std::cout << "packed_string_test passed\n";

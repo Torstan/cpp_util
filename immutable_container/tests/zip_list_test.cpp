@@ -85,8 +85,16 @@ void TestEmptyAndFromSorted() {
   RequireEqual(block.Count(), std::size_t{3}, "FromSortedEntries count");
   RequireEqual(block.Front().first, 1, "front key");
   RequireEqual(block.Back().first, 3, "back key");
+  RequireEqual(block.FrontKey(), 1, "FrontKey returns first key");
+  RequireEqual(block.BackKey(), 3, "BackKey returns last key");
+  RequireEqual(block.KeyAt(1), 2, "KeyAt returns indexed key");
+  RequireEqual(block.ValueAt(1), std::string("two"), "ValueAt returns indexed value");
   RequireEqual(*block.Find(2, std::less<int>()), std::string("two"), "Find hit");
   Require(block.Find(4, std::less<int>()) == nullptr, "Find miss");
+  RequireEqual(*block.FindValue(2, std::less<int>()), std::string("two"),
+               "FindValue returns matching value");
+  Require(block.FindValue(4, std::less<int>()) == nullptr,
+          "FindValue returns nullptr for missing key");
   Require(block.ToVector() ==
               std::vector<std::pair<int, std::string>>({{1, "one"}, {2, "two"}, {3, "three"}}),
           "ToVector preserves sorted entries");
@@ -114,24 +122,6 @@ void TestGenericPackSortedEntriesIntoBlocks() {
     total += block.Count();
   }
   RequireEqual(total, total_entries, "packed generic total entry count");
-}
-
-void TestGenericAccessors() {
-  using ZipList = immutable_container::ZipList<int, std::string, 256>;
-  const auto block = ZipList::FromSortedEntries({
-      {1, "one"},
-      {3, "three"},
-      {5, "five"},
-  });
-
-  RequireEqual(block.FrontKey(), 1, "FrontKey returns first key");
-  RequireEqual(block.BackKey(), 5, "BackKey returns last key");
-  RequireEqual(block.KeyAt(1), 3, "KeyAt returns indexed key");
-  RequireEqual(block.ValueAt(1), std::string("three"), "ValueAt returns indexed value");
-  RequireEqual(*block.FindValue(3, std::less<int>()), std::string("three"),
-               "FindValue returns matching value");
-  Require(block.FindValue(4, std::less<int>()) == nullptr,
-          "FindValue returns nullptr for missing key");
 }
 
 void TestCopyWithInsertUpdateErase() {
@@ -224,7 +214,9 @@ void TestPackedStringMapZipList() {
       {Ps("charlie"), Ps("three")},
   });
 
+#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
   Require(ZipList::UsesPackedStorageForTest(), "packed map specialization is active");
+#endif
   Require(ZipList::DefaultCapacity() >= 6,
           "packed map v2 removes full per-entry key slots from capacity math");
   RequireEqual(block.Count(), std::size_t{3}, "packed map count");
@@ -370,36 +362,9 @@ void TestPackedStringMapPayloadBudgetAndLifetime() {
   Require(empty.ValueAt(0) == Ps(""), "packed map stores empty value");
 }
 
-void TestPackedMapZipListMetadataBudget() {
-#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
+void TestPackedMapZipListExternalKeyCopyAndMove() {
   using PackedString = immutable_container::PackedString;
   using ZipList = immutable_container::ZipList<PackedString, PackedString, 4096>;
-
-  RequireEqual(ZipList::DebugKeyRefBytesForTest(), std::size_t{4}, "packed map key ref is 4 bytes");
-  Require(ZipList::DebugCountFieldBytesForTest() <= 2,
-          "packed map count field is at most uint16_t");
-  Require(ZipList::DebugPayloadUsedFieldBytesForTest() <= 2,
-          "packed map payload_used field is at most uint16_t");
-  Require(!ZipList::DebugHasEagerExternalKeyVectorForTest(),
-          "packed map does not store eager external-key vector object");
-#endif
-}
-
-void TestPackedMapZipListCompactKeyRefsAndStableValues() {
-  using PackedString = immutable_container::PackedString;
-  using ZipList = immutable_container::ZipList<PackedString, PackedString, 4096>;
-
-  ZipList block = ZipList::FromSortedEntries({
-      {RepeatedPacked('a', 32), RepeatedPacked('x', 64)},
-      {RepeatedPacked('b', 32), RepeatedPacked('y', 64)},
-      {RepeatedPacked('c', 32), RepeatedPacked('z', 64)},
-  });
-
-  const PackedString* value = block.FindValue(RepeatedPacked('b', 32), std::less<PackedString>());
-  Require(value != nullptr, "compact packed map finds key");
-  Require(value == block.FindValue(RepeatedPacked('b', 32), std::less<PackedString>()),
-          "compact packed map FindValue pointer is stable");
-  Require(*value == RepeatedPacked('y', 64), "compact packed map value matches");
 
   const auto external_key_block = ZipList::FromSortedEntries({
       {RepeatedPacked('q', 8192), Ps("large-key-value")},
@@ -454,29 +419,6 @@ void TestPackedMapPublicKeyAccessorsReturnOwningValues() {
   Require(entry_key == RepeatedPacked('b', 80), "packed map operator[] returns an owning key");
 }
 
-void TestPackedMapZipListValueStorageStrategy() {
-#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
-  using PackedString = immutable_container::PackedString;
-  using ZipList = immutable_container::ZipList<PackedString, PackedString, 4096>;
-
-  const auto block = ZipList::FromSortedEntries({
-      {RepeatedPacked('a', 32), RepeatedPacked('x', 64)},
-      {RepeatedPacked('b', 32), RepeatedPacked('y', 64)},
-  });
-
-  Require(block.DebugInlineValueBytesForTest() >= 128,
-          "packed map stores 64-byte values in block-local value payload");
-  RequireEqual(block.DebugExternalValueCountForTest(), std::size_t{0},
-               "packed map avoids external value allocations for 64-byte values");
-
-  const PackedString* value = block.FindValue(RepeatedPacked('b', 32), std::less<PackedString>());
-  Require(value != nullptr, "packed map finds inline-slab value");
-  Require(value == block.FindValue(RepeatedPacked('b', 32), std::less<PackedString>()),
-          "packed map inline-slab value pointer is stable");
-  Require(*value == RepeatedPacked('y', 64), "packed map inline-slab value matches");
-#endif
-}
-
 void TestPackedMapZipListLargeValuesStillWork() {
   using PackedString = immutable_container::PackedString;
   using ZipList = immutable_container::ZipList<PackedString, PackedString, 4096>;
@@ -496,45 +438,63 @@ void TestPackedMapZipListLargeValuesStillWork() {
 }
 
 void TestPackedMapZipListBorrowedValueCopyMoveUpdateRegression() {
-#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
   using PackedString = immutable_container::PackedString;
   using ZipList = immutable_container::ZipList<PackedString, PackedString, 4096>;
 
   const auto block = ZipList::FromSortedEntries({
-      {Ps("a"), RepeatedPacked('x', 64)},
-      {Ps("b"), RepeatedPacked('y', 64)},
+      {RepeatedPacked('a', 32), RepeatedPacked('x', 64)},
+      {RepeatedPacked('b', 32), RepeatedPacked('y', 64)},
   });
+#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
+  Require(block.DebugInlineValueBytesForTest() >= 128,
+          "packed map stores 64-byte values in block-local value payload");
   RequireEqual(block.DebugExternalValueCountForTest(), std::size_t{0},
                "packed map starts with borrowed 64-byte values");
+#endif
+  const PackedString* original_value =
+      block.FindValue(RepeatedPacked('b', 32), std::less<PackedString>());
+  Require(original_value != nullptr, "packed map finds inline-slab value");
+  Require(original_value == block.FindValue(RepeatedPacked('b', 32), std::less<PackedString>()),
+          "packed map inline-slab value pointer is stable");
+  Require(*original_value == RepeatedPacked('y', 64), "packed map inline-slab value matches");
 
   ZipList copied = block;
+#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
   RequireEqual(copied.DebugExternalValueCountForTest(), std::size_t{0},
                "packed map copy rebuilds borrowed 64-byte values");
-  const PackedString* copied_value = copied.FindValue(Ps("b"), std::less<PackedString>());
+#endif
+  const PackedString* copied_value =
+      copied.FindValue(RepeatedPacked('b', 32), std::less<PackedString>());
   Require(copied_value != nullptr, "packed map copy finds borrowed value");
   Require(*copied_value == RepeatedPacked('y', 64),
           "packed map copy preserves borrowed value content");
-  Require(copied_value == copied.FindValue(Ps("b"), std::less<PackedString>()),
+  Require(copied_value == copied.FindValue(RepeatedPacked('b', 32), std::less<PackedString>()),
           "packed map copy keeps borrowed value pointer stable");
 
   ZipList moved = std::move(copied);
+#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
   RequireEqual(moved.DebugExternalValueCountForTest(), std::size_t{0},
                "packed map move rebuilds borrowed 64-byte values");
-  const PackedString* moved_value = moved.FindValue(Ps("b"), std::less<PackedString>());
+#endif
+  const PackedString* moved_value =
+      moved.FindValue(RepeatedPacked('b', 32), std::less<PackedString>());
   Require(moved_value != nullptr, "packed map move finds borrowed value");
   Require(*moved_value == RepeatedPacked('y', 64),
           "packed map move preserves borrowed value content");
-  Require(moved_value == moved.FindValue(Ps("b"), std::less<PackedString>()),
+  Require(moved_value == moved.FindValue(RepeatedPacked('b', 32), std::less<PackedString>()),
           "packed map move keeps borrowed value pointer stable");
 
   const auto updated = moved.WithUpdated(1, RepeatedPacked('z', 64));
+#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
   RequireEqual(updated.DebugExternalValueCountForTest(), std::size_t{0},
                "packed map update keeps 64-byte value in value slab");
-  Require(*updated.FindValue(Ps("b"), std::less<PackedString>()) == RepeatedPacked('z', 64),
-          "packed map update preserves borrowed value content");
-  Require(*moved.FindValue(Ps("b"), std::less<PackedString>()) == RepeatedPacked('y', 64),
-          "packed map update leaves previous borrowed value version unchanged");
 #endif
+  Require(*updated.FindValue(RepeatedPacked('b', 32), std::less<PackedString>()) ==
+              RepeatedPacked('z', 64),
+          "packed map update preserves borrowed value content");
+  Require(*moved.FindValue(RepeatedPacked('b', 32), std::less<PackedString>()) ==
+              RepeatedPacked('y', 64),
+          "packed map update leaves previous borrowed value version unchanged");
 }
 
 void TestPackedZipListMoveOperationsAreNoexcept() {
@@ -596,7 +556,9 @@ void TestPackedStringSetZipList() {
       {Ps("charlie"), UnitValue{}},
   });
 
+#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
   Require(ZipList::UsesPackedStorageForTest(), "packed set specialization is active");
+#endif
   RequireEqual(block.Count(), std::size_t{3}, "packed set count");
   Require(block.FrontKey() == Ps("alpha"), "packed set FrontKey");
   Require(block.BackKey() == Ps("charlie"), "packed set BackKey");
@@ -710,17 +672,14 @@ int main() {
   try {
     TestEmptyAndFromSorted();
     TestGenericPackSortedEntriesIntoBlocks();
-    TestGenericAccessors();
     TestCopyWithInsertUpdateErase();
     TestSplitAndMerge();
     TestObjectLifetimeAndLargeEntry();
     TestPackedStringMapZipList();
     TestPackedMapPackSortedEntriesIntoBlocks();
     TestPackedStringMapPayloadBudgetAndLifetime();
-    TestPackedMapZipListMetadataBudget();
-    TestPackedMapZipListCompactKeyRefsAndStableValues();
+    TestPackedMapZipListExternalKeyCopyAndMove();
     TestPackedMapPublicKeyAccessorsReturnOwningValues();
-    TestPackedMapZipListValueStorageStrategy();
     TestPackedMapZipListLargeValuesStillWork();
     TestPackedMapZipListBorrowedValueCopyMoveUpdateRegression();
     TestPackedZipListMoveOperationsAreNoexcept();

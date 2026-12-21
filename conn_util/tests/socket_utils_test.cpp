@@ -1,7 +1,6 @@
 #include "conn_util/socket_utils.h"
 
 #include <arpa/inet.h>
-#include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>
@@ -17,6 +16,7 @@
 
 namespace {
 
+using conn_util_test::IsNonBlocking;
 using conn_util_test::Require;
 using conn_util_test::RequireEqualInt;
 
@@ -37,12 +37,6 @@ class UniqueFd {
  private:
   int fd_;
 };
-
-bool IsNonBlocking(int fd) {
-  const int flags = fcntl(fd, F_GETFL, 0);
-  Require(flags >= 0, "fcntl F_GETFL succeeds");
-  return (static_cast<unsigned int>(flags) & static_cast<unsigned int>(O_NONBLOCK)) != 0U;
-}
 
 bool HasTcpNoDelay(int fd) {
   int value = 0;

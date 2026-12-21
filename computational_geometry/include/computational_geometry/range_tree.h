@@ -13,14 +13,13 @@ class RangeTree {
     std::unique_ptr<Node> right;
 
     explicit Node(int val) : value(val) {}
-
-    bool IsLeaf() const { return !left && !right; }
   };
 
   std::unique_ptr<Node> root_;
+  size_t size_ = 0;
 
-  std::unique_ptr<Node> BuildTree(std::vector<int>::const_iterator begin,
-                                  std::vector<int>::const_iterator end) {
+  static std::unique_ptr<Node> BuildTree(std::vector<int>::const_iterator begin,
+                                         std::vector<int>::const_iterator end) {
     if (begin >= end) {
       return nullptr;
     }
@@ -31,31 +30,26 @@ class RangeTree {
     return node;
   }
 
-  Node* FindSplitNode(const Interval& interval) const {
-    Node* node = root_.get();
-    while (node && !node->IsLeaf()) {
-      if (node->value > interval.end) {
-        node = node->left.get();
-      } else if (node->value < interval.start) {
-        node = node->right.get();
-      } else {
-        break;
-      }
-    }
-    return node;
-  }
-
-  void CollectValues(const Node* node, const Interval& interval, std::vector<int>& result) const {
+  static void DisplayRecursive(const Node* node) {
     if (!node) {
       return;
     }
-    if (node->left) {
+    std::cout << node->value << " ";
+    DisplayRecursive(node->left.get());
+    DisplayRecursive(node->right.get());
+  }
+
+  static void CollectValues(const Node* node, const Interval& interval, std::vector<int>& result) {
+    if (!node) {
+      return;
+    }
+    if (node->value > interval.start) {
       CollectValues(node->left.get(), interval, result);
     }
     if (interval.Contains(node->value)) {
       result.push_back(node->value);
     }
-    if (node->right) {
+    if (node->value < interval.end) {
       CollectValues(node->right.get(), interval, result);
     }
   }
@@ -67,39 +61,21 @@ class RangeTree {
     std::sort(values.begin(), values.end());
     values.erase(std::unique(values.begin(), values.end()), values.end());
     root_ = BuildTree(values.begin(), values.end());
+    size_ = values.size();
   }
 
   void Display() const {
-    std::function<void(const Node*)> traverse = [&](const Node* node) {
-      if (!node) {
-        return;
-      }
-      std::cout << node->value << " ";
-      traverse(node->left.get());
-      traverse(node->right.get());
-    };
-    traverse(root_.get());
+    DisplayRecursive(root_.get());
     std::cout << '\n';
   }
 
   std::vector<int> Query(const Interval& interval) const {
     std::vector<int> result;
-    Node* split_node = FindSplitNode(interval);
-    if (split_node) {
-      CollectValues(split_node, interval, result);
-    }
+    CollectValues(root_.get(), interval, result);
     return result;
   }
 
-  size_t Size() const {
-    std::function<size_t(const Node*)> count = [&](const Node* node) -> size_t {
-      if (!node) {
-        return 0;
-      }
-      return 1 + count(node->left.get()) + count(node->right.get());
-    };
-    return count(root_.get());
-  }
+  size_t Size() const { return size_; }
 };
 
 }  // namespace computational_geometry

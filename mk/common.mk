@@ -1,3 +1,5 @@
+.DEFAULT_GOAL := all
+
 CXX ?= g++
 UNAME_S := $(shell uname -s)
 UNAME_M := $(shell uname -m)
@@ -80,4 +82,17 @@ test-tsan:
 	TSAN_OPTIONS="$(TSAN_OPTIONS)" $(MAKE) SANITIZER=tsan test
 
 test-sanitizers: test-asan test-ubsan test-tsan
+endif
+
+.PHONY: lint
+$(BUILD_DIR):
+	mkdir -p $(BUILD_DIR)
+
+lint:
+	bash ../scripts/lint.sh all ../build .
+
+ifndef CUSTOM_CLEAN
+.PHONY: clean
+clean:
+	rm -rf $(SAN_CLEAN_DIRS)
 endif

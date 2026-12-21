@@ -46,6 +46,11 @@ struct PrefixCollisionHash {
   }
 };
 
+template <typename Hash>
+bool IsTrie(const Hash& hash) {
+  return !hash.Empty() && !hash.IsCompact();
+}
+
 template <std::size_t BranchBits>
 void TestBasicLifecycleAndPromotion() {
   using SmallPolicy = HashTriePolicy<4, 256, BranchBits, 4, 128>;
@@ -64,12 +69,12 @@ void TestBasicLifecycleAndPromotion() {
     for (int i = 0; i < 4; ++i) {
       h = h.SetView("k" + std::to_string(i), "v" + std::to_string(i));
     }
-    Check(h.DebugIsCompactForTest() && h.Size() == 4, "stays compact at limit");
+    Check(h.IsCompact() && h.Size() == 4, "stays compact at limit");
 
     const Hash snapshot_compact = h;
     h = h.SetView("k4", "v4");
-    Check(h.DebugIsTrieForTest() && h.Size() == 5, "promotes to hash-trie past limit");
-    Check(snapshot_compact.DebugIsCompactForTest() && snapshot_compact.Size() == 4 &&
+    Check(IsTrie(h) && h.Size() == 5, "promotes to hash-trie past limit");
+    Check(snapshot_compact.IsCompact() && snapshot_compact.Size() == 4 &&
               !snapshot_compact.FindView("k4").has_value(),
           "compact snapshot unaffected by promotion");
 
@@ -77,7 +82,7 @@ void TestBasicLifecycleAndPromotion() {
     for (int i = 5; i < 400; ++i) {
       h = h.SetView("key_" + std::to_string(i), "val_" + std::to_string(i));
     }
-    Check(h.Size() == 400 && h.DebugIsTrieForTest(), "400 entries in trie");
+    Check(h.Size() == 400 && IsTrie(h), "400 entries in trie");
     const Hash snapshot_trie = h;
 
     // Strict Insert/Update contracts.
@@ -101,9 +106,9 @@ void TestBasicLifecycleAndPromotion() {
       Check(erased.has_value(), "erase existing succeeds");
       h = std::move(*erased);
     }
-    Check(h.Empty() && h.Size() == 0 && !h.DebugIsTrieForTest(), "empty after full erase");
+    Check(h.Empty() && h.Size() == 0 && !IsTrie(h), "empty after full erase");
     h = h.SetView("reborn", "compact");
-    Check(h.DebugIsCompactForTest() && h.FindView("reborn") == "compact",
+    Check(h.IsCompact() && h.FindView("reborn") == "compact",
           "re-uses compact block after emptying");
 
     // Set and ZSet wrappers.
@@ -140,7 +145,7 @@ void TestHashCollisions() {
     for (int i = 0; i < 40; ++i) {
       h = h.SetView("c_" + std::to_string(i), "v_" + std::to_string(i));
     }
-    Check(h.Size() == 40 && h.DebugIsTrieForTest(), "collision entries stored in trie");
+    Check(h.Size() == 40 && IsTrie(h), "collision entries stored in trie");
     for (int i = 0; i < 40; ++i) {
       Check(h.FindView("c_" + std::to_string(i)) == "v_" + std::to_string(i),
             "collision lookup finds exact key");
@@ -195,7 +200,7 @@ void TestOversizedValuesAndBinaryKeys() {
     h = h.SetView(binary_key, binary_val);
     h = h.SetView("", "empty_key_val");
     h = h.SetView("huge", huge);
-    Check(h.DebugIsTrieForTest(), "oversized value promotes immediately to trie");
+    Check(IsTrie(h), "oversized value promotes immediately to trie");
     for (int i = 0; i < 50; ++i) {
       h = h.SetView("small_" + std::to_string(i), "sval_" + std::to_string(i));
     }
@@ -204,9 +209,11 @@ void TestOversizedValuesAndBinaryKeys() {
     const char* null_cstr = nullptr;
     Check(h.FindView(null_cstr) == "empty_key_val", "null C string maps to empty key");
 
+#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
     // Verify huge value is isolated in its own 1-entry leaf (not sharing with small keys).
     const auto stats = h.DebugTrieStatsForTest();
     Check(stats.leaf_nodes >= 2, "huge entry splits away from small keys");
+#endif
   }
   Check(Counted::Counter::live.load() == 0, "zero leaks after oversized test");
 }
@@ -228,7 +235,7 @@ void TestBulkFromEntryViewsAndBatches() {
     auto h = Hash::FromEntryViews(sorted.size(), [&](std::size_t i) {
       return std::pair<std::string_view, std::string_view>{sorted[i].first, sorted[i].second};
     });
-    Check(h.Size() == 1000 && h.DebugIsTrieForTest(), "bulk sorted builds trie");
+    Check(h.Size() == 1000 && IsTrie(h), "bulk sorted builds trie");
     for (const auto& [k, v] : sorted) {
       Check(h.FindView(k) == v, "bulk sorted lookup matches");
     }
@@ -249,7 +256,7 @@ void TestBulkFromEntryViewsAndBatches() {
     init.reserve(100);
     for (int i = 0; i < 100; ++i) init.push_back("m" + std::to_string(i));
     s = s.InsertBatchViews(init.size(), [&](std::size_t i) -> std::string_view { return init[i]; });
-    Check(s.Size() == 100 && s.DebugIsTrieForTest(), "set bulk builds trie");
+    Check(s.Size() == 100 && IsTrie(s), "set bulk builds trie");
     const auto s_same =
         s.InsertBatchViews(init.size(), [&](std::size_t i) -> std::string_view { return init[i]; });
     Check(s_same.Size() == 100, "duplicate InsertBatchViews is a no-op");

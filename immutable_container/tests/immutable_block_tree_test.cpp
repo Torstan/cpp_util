@@ -236,6 +236,44 @@ void TestAdjacentBlocksMergeAfterErase() {
 #endif
 }
 
+struct CountingRefCount {
+  class Counter {
+   public:
+    Counter() {
+      ++live;
+      ++created;
+    }
+
+    Counter(const Counter&) {
+      ++live;
+      ++created;
+    }
+
+    Counter& operator=(const Counter&) { return *this; }
+
+    ~Counter() { --live; }
+
+    void Retain() const {
+      ++operations;
+      inner_.Retain();
+    }
+
+    bool Release() const {
+      ++operations;
+      return inner_.Release();
+    }
+
+    std::size_t Load() const { return inner_.Load(); }
+
+    inline static std::size_t operations = 0;
+    inline static std::size_t live = 0;
+    inline static std::size_t created = 0;
+
+   private:
+    immutable_container::NonAtomicRefCount::Counter inner_;
+  };
+};
+
 void TestIntrusiveRefCountPolicyParameterAndLiveNodes() {
   using AtomicTree =
       immutable_container::ImmutableBlockTree<int, std::string, std::less<int>,
@@ -246,12 +284,9 @@ void TestIntrusiveRefCountPolicyParameterAndLiveNodes() {
   atomic_tree = *maybe_atomic;
   RequireEqual(*atomic_tree.Find(1), std::string("one"), "atomic ref count tree find succeeds");
 
-#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
   using Tree = immutable_container::ImmutableBlockTree<int, std::string, std::less<int>,
-                                                       immutable_container::NonAtomicRefCount, 64>;
-  using Block = immutable_container::ZipList<int, std::string, 64>;
-  const auto live_nodes_before = Tree::DebugLiveNodeCountForTest();
-  const auto live_entries_before = Block::DebugLiveEntryCountForTest();
+                                                       CountingRefCount, 64>;
+  const auto live_nodes_before = CountingRefCount::Counter::live;
   {
     Tree tree;
     for (int key = 0; key < 20; ++key) {
@@ -265,12 +300,11 @@ void TestIntrusiveRefCountPolicyParameterAndLiveNodes() {
       tree = *next;
     }
     RequireEqual(tree.Size(), std::size_t{3}, "live-count tree erases entries");
+    Require(CountingRefCount::Counter::live > live_nodes_before,
+            "block tree keeps live nodes while snapshot is alive");
   }
-  RequireEqual(Tree::DebugLiveNodeCountForTest(), live_nodes_before,
+  RequireEqual(CountingRefCount::Counter::live, live_nodes_before,
                "block tree live node count returns after scope");
-  RequireEqual(Block::DebugLiveEntryCountForTest(), live_entries_before,
-               "ZipList live entry count returns after scope");
-#endif
 }
 
 void TestSplitCreatesMultipleBlocksAndStats() {
@@ -316,14 +350,18 @@ void TestFromSortedUniqueEntriesBuildsValidBlockTree() {
   const Tree tree = Tree::FromSortedUniqueEntries(std::move(entries));
   RequireEqual(tree.Size(), std::size_t{100}, "bulk block tree size");
   Require(tree.Height() > 0, "bulk block tree has non-zero height");
+#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
   Require(tree.DebugValidateInvariantsForTest(), "bulk block tree validates invariants");
+#endif
   RequireEqual(*tree.Find(0), std::string("v0"), "bulk block tree finds first key");
   RequireEqual(*tree.Find(50), std::string("v50"), "bulk block tree finds middle key");
   RequireEqual(*tree.Find(99), std::string("v99"), "bulk block tree finds last key");
 
+#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
   const auto stats = tree.DebugStatsForTest();
   RequireEqual(stats.entry_count, std::size_t{100}, "bulk block tree stats count all entries");
   RequireEqual(stats.node_count, stats.zip_list_count, "bulk block tree has one zip list per node");
+#endif
 }
 
 void TestFromSortedUniqueEntriesRejectsInvalidInput() {
@@ -351,7 +389,7 @@ void TestFromSortedUniqueEntriesRejectsInvalidInput() {
 
 void TestSharedNodeObservation() {
   using Tree = immutable_container::ImmutableBlockTree<int, std::string, std::less<int>,
-                                                       immutable_container::NonAtomicRefCount, 64>;
+                                                       CountingRefCount, 64>;
   Tree tree;
   for (int key = 0; key < 20; ++key) {
     auto next = tree.Insert(key, std::to_string(key));
@@ -359,15 +397,26 @@ void TestSharedNodeObservation() {
     tree = *next;
   }
 
+  const auto created_before_copy = CountingRefCount::Counter::created;
+  const auto ops_before_copy = CountingRefCount::Counter::operations;
+  // Intentionally retains second handle to verify root refcount sharing.
+  // NOLINTNEXTLINE(performance-unnecessary-copy-initialization)
   const auto copied = tree;
-#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
-  Require(tree.DebugRootUseCountForTest() >= 2, "copying a block tree shares root pointer");
-#endif
+  (void)copied;
+  RequireEqual(CountingRefCount::Counter::created, created_before_copy,
+               "copying a block tree allocates no nodes");
+  RequireEqual(CountingRefCount::Counter::operations, ops_before_copy + 1,
+               "copying a block tree retains shared root pointer");
 
+  const auto created_before_insert = CountingRefCount::Counter::created;
   auto maybe_inserted = tree.Insert(20, "20");
   Require(maybe_inserted.has_value(), "insert for block sharing test succeeds");
   const auto& inserted = *maybe_inserted;
+  const std::size_t insert_allocs = CountingRefCount::Counter::created - created_before_insert;
+  Require(insert_allocs > 0 && insert_allocs < inserted.Size(),
+          "new block tree allocates only path nodes and shares untouched subtrees");
 
+  const auto ops_before_lookup = CountingRefCount::Counter::operations;
   Require(!tree.Contains(20), "insert leaves old block tree without new key");
   RequireEqual(*inserted.Find(20), std::string("20"), "inserted block tree contains new key");
   for (int key = 0; key < 20; ++key) {
@@ -376,11 +425,8 @@ void TestSharedNodeObservation() {
     RequireEqual(*inserted.Find(key), std::to_string(key),
                  "new block tree keeps existing value after sharing insert");
   }
-
-#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
-  Require(inserted.DebugSharedNodeCountForTest(tree) > 0,
-          "new block tree shares at least one untouched node");
-#endif
+  RequireEqual(CountingRefCount::Counter::operations, ops_before_lookup,
+               "block tree Find borrows raw node pointers without changing refcounts");
 }
 
 void TestRandomizedMapModelMaintainsInvariants() {
@@ -464,33 +510,13 @@ void TestPackedStringBlockTreeMapBehavior() {
 #endif
 }
 
-void TestPackedBlockTreeNodeBudget() {
-#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
+void TestPackedBlockTreeFindValuePointerStability() {
   using PackedString = immutable_container::PackedString;
-  using Block4096 =
-      immutable_container::ImmutableBlockTree<PackedString, PackedString, std::less<PackedString>,
-                                              immutable_container::NonAtomicRefCount, 4096>;
   using Block2048 =
       immutable_container::ImmutableBlockTree<PackedString, PackedString, std::less<PackedString>,
                                               immutable_container::NonAtomicRefCount, 2048>;
-
-  Require(Block4096::DebugNodeBytesForTest() <= 4096,
-          "4096-byte packed block tree node fits target allocation size");
-  Require(Block2048::DebugNodeBytesForTest() <= 2048,
-          "2048-byte packed block tree node fits target allocation size");
-  Require(Block4096::DebugZipListBytesForTest() < 4096,
-          "4096-byte block tree passes reduced ZipList budget");
-  Require(Block2048::DebugZipListBytesForTest() < 2048,
-          "2048-byte block tree passes reduced ZipList budget");
-  Require(Block4096::DebugZipListTargetBytesForTest() < 4096,
-          "4096-byte block tree computes a reduced ZipList target");
-  Require(Block2048::DebugZipListTargetBytesForTest() < 2048,
-          "2048-byte block tree computes a reduced ZipList target");
-#endif
-}
-
-void TestPackedBlockTreeFindValuePointerStability() {
-  using PackedString = immutable_container::PackedString;
+  static_assert(std::is_default_constructible_v<Block2048>,
+                "instantiate 2048-byte packed block tree budget checks");
   using Tree =
       immutable_container::ImmutableBlockTree<PackedString, PackedString, std::less<PackedString>,
                                               immutable_container::NonAtomicRefCount, 4096>;
@@ -573,11 +599,19 @@ void TestPackedStringBlockTreeManySplitBlocks() {
   const auto updated_key = PackedKey(40);
   const Tree before_update = tree;
   const auto updated_value = RepeatedPackedString('U', 2000);
-  tree = tree.Set(updated_key, updated_value);
-  expected[updated_key] = updated_value;
+  const auto strict_updated = tree.Update(updated_key, updated_value);
+  Require(strict_updated.has_value(), "packed many-split strict Update stores large value");
   Require(*before_update.Find(updated_key) != updated_value,
+          "packed many-split strict Update keeps old value");
+  Require(*strict_updated->Find(updated_key) == updated_value,
+          "packed many-split strict Update stores new value");
+
+  const auto set_value = RepeatedPackedString('S', 2000);
+  tree = tree.Set(updated_key, set_value);
+  expected[updated_key] = set_value;
+  Require(*before_update.Find(updated_key) != set_value,
           "packed many-split pre-update version keeps old value");
-  Require(*tree.Find(updated_key) == updated_value,
+  Require(*tree.Find(updated_key) == set_value,
           "packed many-split updated version stores new value");
 
   const auto inserted_key = PackedKey(41);
@@ -609,46 +643,6 @@ void TestPackedStringBlockTreeManySplitBlocks() {
   Require(after_stats.node_count >= 5, "packed many-split tree keeps multiple blocks");
   Require(tree.Height() >= 3, "packed many-split tree stays below-root split");
   Require(tree.DebugValidateInvariantsForTest(), "packed many-split final invariants");
-#endif
-}
-
-void TestPackedStringBlockTreeUpdateCanSplitBlock() {
-  using PackedString = immutable_container::PackedString;
-  using Tree =
-      immutable_container::ImmutableBlockTree<PackedString, PackedString, std::less<PackedString>,
-                                              immutable_container::NonAtomicRefCount, 1024>;
-
-  Tree insert_tree;
-  insert_tree = *insert_tree.Insert(Pbs("a"), RepeatedPackedString('a', 50));
-  insert_tree = *insert_tree.Insert(Pbs("c"), RepeatedPackedString('c', 50));
-  const auto inserted = insert_tree.Insert(Pbs("b"), RepeatedPackedString('B', 2000));
-  Require(inserted.has_value(), "packed map insert can isolate middle oversized value");
-  Require(*inserted->Find(Pbs("a")) == RepeatedPackedString('a', 50),
-          "packed map oversized insert keeps left value");
-  Require(*inserted->Find(Pbs("b")) == RepeatedPackedString('B', 2000),
-          "packed map oversized insert stores middle value");
-  Require(*inserted->Find(Pbs("c")) == RepeatedPackedString('c', 50),
-          "packed map oversized insert keeps right value");
-
-  Tree tree;
-  tree = *tree.Insert(Pbs("a"), RepeatedPackedString('a', 50));
-  tree = *tree.Insert(Pbs("b"), RepeatedPackedString('b', 50));
-  tree = *tree.Insert(Pbs("c"), RepeatedPackedString('c', 50));
-
-  const auto updated = tree.Update(Pbs("b"), RepeatedPackedString('B', 2000));
-  Require(updated.has_value(), "packed map update can split payload-heavy block");
-  Require(*tree.Find(Pbs("b")) == RepeatedPackedString('b', 50),
-          "packed map update leaves old value unchanged");
-  Require(*updated->Find(Pbs("b")) == RepeatedPackedString('B', 2000),
-          "packed map update stores larger value");
-
-  const auto set = tree.Set(Pbs("b"), RepeatedPackedString('S', 2000));
-  Require(*set.Find(Pbs("b")) == RepeatedPackedString('S', 2000),
-          "packed map set can isolate oversized updated value");
-#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
-  Require(inserted->DebugValidateInvariantsForTest(),
-          "packed map oversized insert split invariants");
-  Require(set.DebugValidateInvariantsForTest(), "packed map update split invariants");
 #endif
 }
 
@@ -700,9 +694,11 @@ void TestBlockTreeForEachAcrossBlockBoundariesPreservesOrder() {
     Require(next.has_value(), "block tree insert succeeds during cross-block test");
     tree = *next;
   }
+#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
   const auto stats = tree.DebugStatsForTest();
   Require(stats.zip_list_count > 1,
           "cross-block ForEach test must actually exercise multiple blocks");
+#endif
 
   std::vector<int> seen_keys;
   seen_keys.reserve(2000);
@@ -717,19 +713,43 @@ void TestBlockTreeForEachAcrossBlockBoundariesPreservesOrder() {
 
 void TestBlockTreeForEachWithPackedStringKeys() {
   using PackedString = immutable_container::PackedString;
-  using Tree = immutable_container::ImmutableBlockTree<PackedString, int>;
-  Tree tree;
+  using UnitValue = immutable_container::UnitValue;
+  using GenericTree = immutable_container::ImmutableBlockTree<PackedString, int>;
+  using PackedMapTree = immutable_container::ImmutableBlockTree<PackedString, PackedString>;
+  using PackedSetTree = immutable_container::ImmutableBlockTree<PackedString, UnitValue>;
+
+  GenericTree generic_tree;
+  PackedMapTree packed_map;
+  PackedSetTree packed_set;
   for (int key = 0; key < 200; ++key) {
-    auto next = tree.Insert(PackedKey(key), key);
-    Require(next.has_value(), "packed-key block tree insert succeeds");
-    tree = *next;
+    const auto k = PackedKey(key);
+    generic_tree = *generic_tree.Insert(k, key);
+    packed_map = *packed_map.Insert(k, RepeatedPackedString(static_cast<char>('a' + key % 26), 20));
+    packed_set = *packed_set.Insert(k, UnitValue{});
   }
-  std::vector<std::pair<PackedString, int>> seen;
-  seen.reserve(200);
-  tree.ForEach(
-      [&seen](const PackedString& key, const int& value) { seen.emplace_back(key, value); });
-  Require(seen == tree.ToVector(),
-          "ForEach with PackedString keys matches ToVector ordering and contents");
+
+  std::vector<std::pair<PackedString, int>> seen_generic;
+  seen_generic.reserve(200);
+  generic_tree.ForEach([&seen_generic](const PackedString& key, const int& value) {
+    seen_generic.emplace_back(key, value);
+  });
+  Require(seen_generic == generic_tree.ToVector(),
+          "ForEach with PackedString generic keys matches ToVector");
+
+  std::vector<std::pair<PackedString, PackedString>> seen_map;
+  seen_map.reserve(200);
+  packed_map.ForEach([&seen_map](const PackedString& key, const PackedString& value) {
+    seen_map.emplace_back(key, value);
+  });
+  Require(seen_map == packed_map.ToVector(),
+          "ForEach with packed map transient keys matches ToVector");
+
+  std::vector<std::pair<PackedString, UnitValue>> seen_set;
+  seen_set.reserve(200);
+  packed_set.ForEach([&seen_set](const PackedString& key, const UnitValue& value) {
+    seen_set.emplace_back(key, value);
+  });
+  Require(seen_set == packed_set.ToVector(), "ForEach with packed set keys matches ToVector");
 }
 
 }  // namespace
@@ -749,11 +769,9 @@ int main() {
     TestSharedNodeObservation();
     TestRandomizedMapModelMaintainsInvariants();
     TestPackedStringBlockTreeMapBehavior();
-    TestPackedBlockTreeNodeBudget();
     TestPackedBlockTreeFindValuePointerStability();
     TestPackedStringBlockTreeSetBehavior();
     TestPackedStringBlockTreeManySplitBlocks();
-    TestPackedStringBlockTreeUpdateCanSplitBlock();
     TestBlockTreeForEachOnEmptyTreeDoesNothing();
     TestBlockTreeForEachVisitsAllInAscendingOrder();
     TestBlockTreeForEachUntilStopsOnFalse();

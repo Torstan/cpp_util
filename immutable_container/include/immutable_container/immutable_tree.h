@@ -11,10 +11,6 @@
 #include <string_view>
 #include <tuple>
 #include <type_traits>
-#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
-#include <atomic>
-#include <unordered_set>
-#endif
 #include <utility>
 #include <vector>
 
@@ -27,6 +23,10 @@ namespace detail {
 // C++17 tuple storage applies empty-base optimization to an empty comparator.
 template <typename T, typename Comp>
 using CompressedPair = std::tuple<T, Comp>;
+
+template <typename Comp, typename A, typename B>
+inline constexpr bool kBidirectionalComp = std::is_invocable_r_v<bool, const Comp&, A, B> &&
+                                           std::is_invocable_r_v<bool, const Comp&, B, A>;
 
 template <typename Lookup>
 std::string_view StringLookupView(const Lookup& key) {
@@ -65,25 +65,11 @@ class ImmutableTree {
           left(std::move(node_left)),
           right(std::move(node_right)),
           size(node_size),
-          height(node_height) {
-#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
-      live_node_count_.fetch_add(1, std::memory_order_relaxed);
-#endif
-    }
+          height(node_height) {}
 
-    ~Node() {
-#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
-      live_node_count_.fetch_sub(1, std::memory_order_relaxed);
-#endif
-    }
-
-#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
-    static std::size_t LiveNodeCountForTest() {
-      return live_node_count_.load(std::memory_order_relaxed);
-    }
-
-    inline static std::atomic<std::size_t> live_node_count_{0};
-#endif
+    static_assert(sizeof(size) == 4, "ImmutableTree internal size field must be uint32_t");
+    static_assert(sizeof(height) <= 2,
+                  "ImmutableTree internal height field must fit within uint16_t");
   };
 
  public:
@@ -107,12 +93,9 @@ class ImmutableTree {
   // Keep this tree version alive while using the returned pointer.
   const Value* Find(const Key& key) const { return FindValue(key); }
 
-  template <typename LookupKey, typename Compare = Comp,
-            typename = typename Compare::is_transparent,
-            std::enable_if_t<
-                std::is_invocable_r_v<bool, const Compare&, const LookupKey&, const Key&> &&
-                    std::is_invocable_r_v<bool, const Compare&, const Key&, const LookupKey&>,
-                int> = 0>
+  template <
+      typename LookupKey, typename Compare = Comp, typename = typename Compare::is_transparent,
+      std::enable_if_t<detail::kBidirectionalComp<Compare, const LookupKey&, const Key&>, int> = 0>
   const Value* FindAs(const LookupKey& key) const {
     return FindValue(key);
   }
@@ -144,12 +127,9 @@ class ImmutableTree {
     return WrapOptional(EraseNode(Root(), key));
   }
 
-  template <typename LookupKey, typename Compare = Comp,
-            typename = typename Compare::is_transparent,
-            std::enable_if_t<
-                std::is_invocable_r_v<bool, const Compare&, const LookupKey&, const Key&> &&
-                    std::is_invocable_r_v<bool, const Compare&, const Key&, const LookupKey&>,
-                int> = 0>
+  template <
+      typename LookupKey, typename Compare = Comp, typename = typename Compare::is_transparent,
+      std::enable_if_t<detail::kBidirectionalComp<Compare, const LookupKey&, const Key&>, int> = 0>
   std::optional<ImmutableTree> EraseAs(const LookupKey& key) const {
     return WrapOptional(EraseNode(Root(), key));
   }
@@ -158,12 +138,10 @@ class ImmutableTree {
     return ImmutableTree(WriteNode<WriteMode::kSet>(Root(), key, value), Compare());
   }
 
-  template <typename LookupKey, typename NodeValue, typename Compare = Comp,
-            typename = typename Compare::is_transparent,
-            std::enable_if_t<
-                std::is_invocable_r_v<bool, const Compare&, const LookupKey&, const Key&> &&
-                    std::is_invocable_r_v<bool, const Compare&, const Key&, const LookupKey&>,
-                int> = 0>
+  template <
+      typename LookupKey, typename NodeValue, typename Compare = Comp,
+      typename = typename Compare::is_transparent,
+      std::enable_if_t<detail::kBidirectionalComp<Compare, const LookupKey&, const Key&>, int> = 0>
   ImmutableTree SetAs(const LookupKey& key, NodeValue&& value) const {
     return ImmutableTree(WriteNode<WriteMode::kSet>(Root(), key, std::forward<NodeValue>(value)),
                          Compare());
@@ -195,25 +173,7 @@ class ImmutableTree {
   }
 
 #ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
-  long DebugRootUseCountForTest() const { return Root() ? static_cast<long>(Root()->Load()) : 0; }
-
-  std::size_t DebugSharedNodeCountForTest(const ImmutableTree& other) const {
-    std::unordered_set<const Node*> other_nodes;
-    CollectNodeAddresses(other.Root(), &other_nodes);
-    return CountSharedNodes(Root(), other_nodes);
-  }
-
-  static std::size_t DebugLiveNodeCountForTest() { return Node::LiveNodeCountForTest(); }
-
   static constexpr std::size_t DebugNodeBytesForTest() { return sizeof(Node); }
-
-  static constexpr std::size_t DebugSizeFieldBytesForTest() {
-    return sizeof(std::declval<Node>().size);
-  }
-
-  static constexpr std::size_t DebugHeightFieldBytesForTest() {
-    return sizeof(std::declval<Node>().height);
-  }
 #endif
 
  private:
@@ -243,12 +203,8 @@ class ImmutableTree {
     constexpr bool is_c_string_ptr = std::is_same_v<Lookup, char*> ||
                                      std::is_same_v<Lookup, const char*> ||
                                      std::is_null_pointer_v<Lookup>;
-    constexpr bool accepts_view =
-        std::is_invocable_r_v<bool, const Comp&, std::string_view, const Key&> &&
-        std::is_invocable_r_v<bool, const Comp&, const Key&, std::string_view>;
-    constexpr bool accepts_lookup =
-        std::is_invocable_r_v<bool, const Comp&, const Lookup&, const Key&> &&
-        std::is_invocable_r_v<bool, const Comp&, const Key&, const Lookup&>;
+    constexpr bool accepts_view = detail::kBidirectionalComp<Comp, std::string_view, const Key&>;
+    constexpr bool accepts_lookup = detail::kBidirectionalComp<Comp, const Lookup&, const Key&>;
     if constexpr (accepts_view &&
                   (is_c_string_ptr ||
                    (!accepts_lookup && std::is_convertible_v<const Lookup&, std::string_view>))) {
@@ -459,28 +415,6 @@ class ImmutableTree {
     return MakeNode(std::move(entry.first), std::move(entry.second), std::move(left),
                     std::move(right));
   }
-
-#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
-  static void CollectNodeAddresses(const NodePtr& node,
-                                   std::unordered_set<const Node*>* addresses) {
-    if (!node) {
-      return;
-    }
-    addresses->insert(node.get());
-    CollectNodeAddresses(node->left, addresses);
-    CollectNodeAddresses(node->right, addresses);
-  }
-
-  static std::size_t CountSharedNodes(const NodePtr& node,
-                                      const std::unordered_set<const Node*>& other_nodes) {
-    if (!node) {
-      return 0;
-    }
-    const std::size_t current = other_nodes.count(node.get());
-    return current + CountSharedNodes(node->left, other_nodes) +
-           CountSharedNodes(node->right, other_nodes);
-  }
-#endif
 
   detail::CompressedPair<NodePtr, Comp> state_;
 };

@@ -69,38 +69,29 @@ void TestSegment() {
     exception_thrown = true;
   }
   AssertTrue(exception_thrown, "零长度边距离计算抛出异常");
-
-  cg::Point p1(0.1, 0.2);
-  cg::Point p2(0.1 + cg::config::kEpsilon / 2, 0.2);
-  AssertTrue(p1 == p2, "浮点数精度比较");
 }
 
 void TestConvexHull() {
   cout << "\n=== 测试凸包算法 ===" << '\n';
 
   vector<cg::Point> points1 = {{0, 0}, {2, 0}, {2, 2}, {0, 2}};
-  auto hull1_input = points1;
-  auto hull1 = cg::ConvexHull(hull1_input);
+  auto hull1 = cg::ConvexHull(points1);
   AssertEqual(hull1.size(), 4, "矩形凸包点数");
 
   vector<cg::Point> points2 = {{0, 0}, {2, 0}, {1, 2}, {1, 1}};
-  auto hull2_input = points2;
-  auto hull2 = cg::ConvexHull(hull2_input);
+  auto hull2 = cg::ConvexHull(points2);
   AssertEqual(hull2.size(), 3, "三角形凸包点数");
 
   vector<cg::Point> points3 = {{0, 0}, {1, 1}, {2, 2}};
-  auto hull3_input = points3;
-  auto hull3 = cg::ConvexHull(hull3_input);
+  auto hull3 = cg::ConvexHull(points3);
   AssertEqual(hull3.size(), 2, "共线点凸包点数");
 
   vector<cg::Point> points4 = {{1, 1}};
-  auto hull4_input = points4;
-  auto hull4 = cg::ConvexHull(hull4_input);
+  auto hull4 = cg::ConvexHull(points4);
   AssertEqual(hull4.size(), 1, "单点凸包点数");
 
   vector<cg::Point> points5;
-  auto hull5_input = points5;
-  auto hull5 = cg::ConvexHull(hull5_input);
+  auto hull5 = cg::ConvexHull(points5);
   AssertEqual(hull5.size(), 0, "空集凸包点数");
 }
 

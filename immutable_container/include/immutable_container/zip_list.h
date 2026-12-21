@@ -19,6 +19,107 @@
 
 namespace immutable_container {
 
+namespace detail {
+
+template <typename Key, typename Comp, typename KeyAtFn>
+std::size_t ZipListLowerBound(std::size_t count, const Key& key, const Comp& comp,
+                              KeyAtFn&& key_at) {
+  std::size_t first = 0;
+  std::size_t length = count;
+  while (length > 0) {
+    const std::size_t half = length / 2;
+    const std::size_t middle = first + half;
+    if (comp(key_at(middle), key)) {
+      first = middle + 1;
+      length -= half + 1;
+    } else {
+      length = half;
+    }
+  }
+  return first;
+}
+
+template <std::size_t Capacity, std::size_t PayloadBytes>
+struct PackedFitSummary {
+  std::size_t count = 0;
+  std::size_t inline_bytes = 0;
+  bool has_external_key = false;
+
+  bool Fits() const noexcept {
+    if (count > Capacity) {
+      return false;
+    }
+    if (has_external_key) {
+      return count == 1;
+    }
+    return inline_bytes <= PayloadBytes;
+  }
+
+  bool Accumulate(const PackedString& key) noexcept {
+    ++count;
+    if (key.Size() > PayloadBytes) {
+      has_external_key = true;
+    } else {
+      const std::size_t key_bytes = key.Size();
+      if (key_bytes > PayloadBytes - inline_bytes) {
+        return false;
+      }
+      inline_bytes += key_bytes;
+    }
+    return Fits();
+  }
+
+  template <typename Iterator>
+  static bool RangeFits(Iterator first, Iterator last) noexcept {
+    PackedFitSummary summary;
+    for (Iterator current = first; current != last; ++current) {
+      if (!summary.Accumulate(current->first)) {
+        return false;
+      }
+    }
+    return true;
+  }
+};
+
+template <typename Block, typename FitSummary, typename Entries, typename BuildRange>
+std::vector<Block> PackPackedEntriesIntoBlocks(Entries& entries, BuildRange&& build_range) {
+  std::vector<Block> blocks;
+  std::size_t begin = 0;
+  while (begin < entries.size()) {
+    FitSummary summary;
+    if (!summary.Accumulate(entries[begin].first)) {
+      throw std::logic_error("ZipList single entry exceeds packed capacity");
+    }
+    std::size_t end = begin + 1;
+    while (end < entries.size()) {
+      FitSummary next = summary;
+      if (!next.Accumulate(entries[end].first)) {
+        break;
+      }
+      summary = next;
+      ++end;
+    }
+    blocks.push_back(build_range(entries.begin() + begin, entries.begin() + end));
+    begin = end;
+  }
+  return blocks;
+}
+
+template <typename Block, typename FitSummary, typename Entries, typename BuildRange>
+std::pair<Block, Block> SplitPackedEntriesPair(Entries& entries, const char* error_msg,
+                                               BuildRange&& build_range) {
+  for (std::size_t split = 1; split < entries.size(); ++split) {
+    if (FitSummary::RangeFits(entries.begin(), entries.begin() + split) &&
+        FitSummary::RangeFits(entries.begin() + split, entries.end())) {
+      return {build_range(entries.begin(), entries.begin() + split),
+              build_range(entries.begin() + split, entries.end())};
+    }
+  }
+  throw std::logic_error(error_msg);
+}
+
+}  // namespace detail
+
 template <typename Key, typename Value, std::size_t TargetBytes = 4096>
 class ZipList {
  public:
@@ -76,12 +177,11 @@ class ZipList {
     blocks.reserve((entries.size() + DefaultCapacity() - 1) / DefaultCapacity());
     for (std::size_t begin = 0; begin < entries.size();) {
       const std::size_t end = std::min(entries.size(), begin + DefaultCapacity());
-      std::vector<Entry> block_entries;
-      block_entries.reserve(end - begin);
+      ZipList block;
       for (std::size_t index = begin; index < end; ++index) {
-        block_entries.push_back(std::move(entries[index]));
+        block.ConstructBack(std::move(entries[index]));
       }
-      blocks.push_back(FromSortedEntries(std::move(block_entries)));
+      blocks.push_back(std::move(block));
       begin = end;
     }
     return blocks;
@@ -117,19 +217,9 @@ class ZipList {
 
   template <typename Comp>
   std::size_t LowerBound(const Key& key, const Comp& comp) const {
-    std::size_t first = 0;
-    std::size_t length = count_;
-    while (length > 0) {
-      const std::size_t half = length / 2;
-      const std::size_t middle = first + half;
-      if (comp((*this)[middle].first, key)) {
-        first = middle + 1;
-        length -= half + 1;
-      } else {
-        length = half;
-      }
-    }
-    return first;
+    return detail::ZipListLowerBound(count_, key, comp, [this](std::size_t index) -> const Key& {
+      return (*this)[index].first;
+    });
   }
 
   template <typename Comp>
@@ -199,20 +289,18 @@ class ZipList {
       throw std::logic_error("ZipList update cannot split a single entry");
     }
 
-    std::vector<Entry> entries;
-    entries.reserve(count_);
+    const std::size_t split = count_ / 2;
+    ZipList left;
+    ZipList right;
     for (std::size_t i = 0; i < count_; ++i) {
+      ZipList& target = i < split ? left : right;
       if (i == index) {
-        entries.push_back({(*this)[i].first, value});
+        target.ConstructBack((*this)[i].first, value);
       } else {
-        entries.push_back((*this)[i]);
+        target.ConstructBack((*this)[i]);
       }
     }
-
-    const std::size_t split = entries.size() / 2;
-    std::vector<Entry> left_entries(entries.begin(), entries.begin() + split);
-    std::vector<Entry> right_entries(entries.begin() + split, entries.end());
-    return {FromSortedEntries(left_entries), FromSortedEntries(right_entries)};
+    return {std::move(left), std::move(right)};
   }
 
   std::vector<ZipList> SplitWithUpdatedBlocks(std::size_t index, const Value& value) const {
@@ -243,20 +331,21 @@ class ZipList {
       throw std::out_of_range("ZipList split insert index out of range");
     }
 
-    std::vector<Entry> entries;
-    entries.reserve(count_ + 1);
-    for (std::size_t i = 0; i < index; ++i) {
-      entries.push_back((*this)[i]);
+    const std::size_t total = count_ + 1;
+    const std::size_t split = total / 2;
+    ZipList left;
+    ZipList right;
+    for (std::size_t pos = 0; pos < total; ++pos) {
+      ZipList& target = pos < split ? left : right;
+      if (pos < index) {
+        target.ConstructBack((*this)[pos]);
+      } else if (pos == index) {
+        target.ConstructBack(key, value);
+      } else {
+        target.ConstructBack((*this)[pos - 1]);
+      }
     }
-    entries.push_back({key, value});
-    for (std::size_t i = index; i < count_; ++i) {
-      entries.push_back((*this)[i]);
-    }
-
-    const std::size_t split = entries.size() / 2;
-    std::vector<Entry> left_entries(entries.begin(), entries.begin() + split);
-    std::vector<Entry> right_entries(entries.begin() + split, entries.end());
-    return {FromSortedEntries(left_entries), FromSortedEntries(right_entries)};
+    return {std::move(left), std::move(right)};
   }
 
   std::vector<ZipList> SplitWithInsertedBlocks(std::size_t index, const Key& key,
@@ -320,30 +409,11 @@ class ZipList {
     return std::launder(reinterpret_cast<const Entry*>(&entries_[index]));
   }
 
-  void ConstructBack(const Entry& entry) {
+  template <typename... Args>
+  void ConstructBack(Args&&... args) {
     // aligned_storage slot sized for Entry.
     // NOLINTNEXTLINE(clang-analyzer-cplusplus.PlacementNew)
-    new (&entries_[count_]) Entry(entry);
-    ++count_;
-#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
-    ++live_entry_count_;
-#endif
-  }
-
-  void ConstructBack(Entry&& entry) {
-    // aligned_storage slot sized for Entry.
-    // NOLINTNEXTLINE(clang-analyzer-cplusplus.PlacementNew)
-    new (&entries_[count_]) Entry(std::move(entry));
-    ++count_;
-#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
-    ++live_entry_count_;
-#endif
-  }
-
-  void ConstructBack(const Key& key, const Value& value) {
-    // aligned_storage slot sized for Entry.
-    // NOLINTNEXTLINE(clang-analyzer-cplusplus.PlacementNew)
-    new (&entries_[count_]) Entry(key, value);
+    new (&entries_[count_]) Entry(std::forward<Args>(args)...);
     ++count_;
 #ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
     ++live_entry_count_;
@@ -364,13 +434,7 @@ class ZipList {
   void MoveFrom(ZipList* other) noexcept(std::is_nothrow_move_constructible_v<Entry>) {
     auto move_entries = [&]() noexcept(std::is_nothrow_move_constructible_v<Entry>) {
       for (std::size_t i = 0; i < other->count_; ++i) {
-        // aligned_storage slot sized for Entry.
-        // NOLINTNEXTLINE(clang-analyzer-cplusplus.PlacementNew)
-        new (&entries_[count_]) Entry(std::move(*other->EntryAt(i)));
-        ++count_;
-#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
-        ++live_entry_count_;
-#endif
+        ConstructBack(std::move(*other->EntryAt(i)));
       }
     };
     if constexpr (std::is_nothrow_move_constructible_v<Entry>) {
@@ -441,7 +505,9 @@ class ZipList<PackedString, PackedString, TargetBytes> {
 
   static constexpr std::size_t DefaultCapacity() { return kCapacity; }
 
+#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
   static constexpr bool UsesPackedStorageForTest() { return true; }
+#endif
 
   static ZipList FromSortedEntries(const std::vector<Entry>& entries) {
     std::vector<Entry> copy = entries;
@@ -452,14 +518,7 @@ class ZipList<PackedString, PackedString, TargetBytes> {
     if (entries.size() > DefaultCapacity()) {
       throw std::invalid_argument("ZipList entries exceed capacity");
     }
-
-    ZipList result;
-    const std::size_t value_inline_budget =
-        ValueInlineBudgetForEntries(entries.begin(), entries.end());
-    for (auto& entry : entries) {
-      result.ConstructBack(std::move(entry.first), std::move(entry.second), value_inline_budget);
-    }
-    return result;
+    return FromSortedRange(entries.begin(), entries.end());
   }
 
   static std::vector<ZipList> PackSortedEntriesIntoBlocks(std::vector<Entry> entries) {
@@ -476,16 +535,8 @@ class ZipList<PackedString, PackedString, TargetBytes> {
 
   bool CanInsert(const Key& key, const Value& value) const {
     (void)value;
-    if (count_ == DefaultCapacity()) {
-      return false;
-    }
-    FitSummary summary;
-    for (std::size_t i = 0; i < count_; ++i) {
-      if (!AccumulateKey(BorrowedKeyAt(i), &summary)) {
-        return false;
-      }
-    }
-    return AccumulateKey(key, &summary);
+    FitSummary summary{count_, payload_used_, ExternalKeyCount() > 0};
+    return summary.Accumulate(key);
   }
 
   bool CanUpdate(std::size_t index, const Value& value) const {
@@ -511,19 +562,8 @@ class ZipList<PackedString, PackedString, TargetBytes> {
 
   template <typename Comp>
   std::size_t LowerBound(const Key& key, const Comp& comp) const {
-    std::size_t first = 0;
-    std::size_t length = count_;
-    while (length > 0) {
-      const std::size_t half = length / 2;
-      const std::size_t middle = first + half;
-      if (comp(BorrowedKeyAt(middle), key)) {
-        first = middle + 1;
-        length -= half + 1;
-      } else {
-        length = half;
-      }
-    }
-    return first;
+    return detail::ZipListLowerBound(count_, key, comp,
+                                     [this](std::size_t index) { return BorrowedKeyAt(index); });
   }
 
   template <typename Comp>
@@ -572,9 +612,6 @@ class ZipList<PackedString, PackedString, TargetBytes> {
     if (index >= count_) {
       throw std::out_of_range("ZipList update index out of range");
     }
-    if (!CanUpdate(index, value)) {
-      throw std::logic_error("ZipList payload capacity exceeded");
-    }
 
     ZipList result;
     const std::size_t value_inline_budget = ValueInlineBudgetForKeyBytes(payload_used_);
@@ -589,22 +626,10 @@ class ZipList<PackedString, PackedString, TargetBytes> {
       throw std::out_of_range("ZipList split update index out of range");
     }
 
-    std::vector<Entry> entries;
-    entries.reserve(count_);
-    for (std::size_t i = 0; i < count_; ++i) {
-      entries.push_back({OwnedKeyAt(i), i == index ? value : ValueAt(i)});
-    }
-
-    for (std::size_t split = 1; split < entries.size(); ++split) {
-      if (EntriesFit(entries.begin(), entries.begin() + split) &&
-          EntriesFit(entries.begin() + split, entries.end())) {
-        std::vector<Entry> left_entries(entries.begin(), entries.begin() + split);
-        std::vector<Entry> right_entries(entries.begin() + split, entries.end());
-        return {FromSortedEntries(left_entries), FromSortedEntries(right_entries)};
-      }
-    }
-
-    throw std::logic_error("ZipList split update entries exceed packed capacity");
+    std::vector<Entry> entries = CollectEntriesWithUpdated(index, value);
+    return detail::SplitPackedEntriesPair<ZipList, FitSummary>(
+        entries, "ZipList split update entries exceed packed capacity",
+        [](auto first, auto last) { return FromSortedRange(first, last); });
   }
 
   std::vector<ZipList> SplitWithUpdatedBlocks(std::size_t index, const Value& value) const {
@@ -612,12 +637,7 @@ class ZipList<PackedString, PackedString, TargetBytes> {
       throw std::out_of_range("ZipList split update index out of range");
     }
 
-    std::vector<Entry> entries;
-    entries.reserve(count_);
-    for (std::size_t i = 0; i < count_; ++i) {
-      entries.push_back({OwnedKeyAt(i), i == index ? value : ValueAt(i)});
-    }
-    return PackEntriesIntoBlocks(std::move(entries));
+    return PackEntriesIntoBlocks(CollectEntriesWithUpdated(index, value));
   }
 
   ZipList WithErased(std::size_t index) const {
@@ -644,26 +664,10 @@ class ZipList<PackedString, PackedString, TargetBytes> {
       throw std::out_of_range("ZipList split insert index out of range");
     }
 
-    std::vector<Entry> entries;
-    entries.reserve(count_ + 1);
-    for (std::size_t i = 0; i < index; ++i) {
-      entries.push_back({OwnedKeyAt(i), ValueAt(i)});
-    }
-    entries.push_back({key, value});
-    for (std::size_t i = index; i < count_; ++i) {
-      entries.push_back({OwnedKeyAt(i), ValueAt(i)});
-    }
-
-    for (std::size_t split = 1; split < entries.size(); ++split) {
-      if (EntriesFit(entries.begin(), entries.begin() + split) &&
-          EntriesFit(entries.begin() + split, entries.end())) {
-        std::vector<Entry> left_entries(entries.begin(), entries.begin() + split);
-        std::vector<Entry> right_entries(entries.begin() + split, entries.end());
-        return {FromSortedEntries(left_entries), FromSortedEntries(right_entries)};
-      }
-    }
-
-    throw std::logic_error("ZipList split entries exceed packed capacity");
+    std::vector<Entry> entries = CollectEntriesWithInserted(index, key, value);
+    return detail::SplitPackedEntriesPair<ZipList, FitSummary>(
+        entries, "ZipList split entries exceed packed capacity",
+        [](auto first, auto last) { return FromSortedRange(first, last); });
   }
 
   std::vector<ZipList> SplitWithInsertedBlocks(std::size_t index, const Key& key,
@@ -672,31 +676,18 @@ class ZipList<PackedString, PackedString, TargetBytes> {
       throw std::out_of_range("ZipList split insert index out of range");
     }
 
-    std::vector<Entry> entries;
-    entries.reserve(count_ + 1);
-    for (std::size_t i = 0; i < index; ++i) {
-      entries.push_back({OwnedKeyAt(i), ValueAt(i)});
-    }
-    entries.push_back({key, value});
-    for (std::size_t i = index; i < count_; ++i) {
-      entries.push_back({OwnedKeyAt(i), ValueAt(i)});
-    }
-    return PackEntriesIntoBlocks(std::move(entries));
+    return PackEntriesIntoBlocks(CollectEntriesWithInserted(index, key, value));
   }
 
   static bool CanMerge(const ZipList& left, const ZipList& right) {
-    FitSummary summary;
-    for (std::size_t i = 0; i < left.Count(); ++i) {
-      if (!AccumulateKey(left.BorrowedKeyAt(i), &summary)) {
-        return false;
-      }
+    const std::size_t total_count = left.count_ + right.count_;
+    if (total_count > DefaultCapacity()) {
+      return false;
     }
-    for (std::size_t i = 0; i < right.Count(); ++i) {
-      if (!AccumulateKey(right.BorrowedKeyAt(i), &summary)) {
-        return false;
-      }
+    if (left.ExternalKeyCount() > 0 || right.ExternalKeyCount() > 0) {
+      return total_count <= 1;
     }
-    return true;
+    return left.payload_used_ <= kPayloadBytes - right.payload_used_;
   }
 
   static ZipList Merged(const ZipList& left, const ZipList& right) {
@@ -805,68 +796,45 @@ class ZipList<PackedString, PackedString, TargetBytes> {
     return ValueInlineBudgetForKeyBytes(key_bytes);
   }
 
-  struct FitSummary {
-    std::size_t count = 0;
-    std::size_t inline_bytes = 0;
-    bool has_external_key = false;
-  };
-
-  static bool SummaryFits(const FitSummary& summary) {
-    if (summary.count > DefaultCapacity()) {
-      return false;
-    }
-    if (summary.has_external_key) {
-      return summary.count == 1;
-    }
-    return summary.inline_bytes <= kPayloadBytes;
-  }
-
-  static bool AccumulateKey(const Key& key, FitSummary* summary) {
-    ++summary->count;
-    if (UsesExternalKey(key)) {
-      summary->has_external_key = true;
-    } else {
-      const std::size_t key_bytes = key.Size();
-      if (key_bytes > kPayloadBytes - summary->inline_bytes) {
-        return false;
-      }
-      summary->inline_bytes += key_bytes;
-    }
-    return SummaryFits(*summary);
-  }
+  using FitSummary = detail::PackedFitSummary<kCapacity, kPayloadBytes>;
 
   template <typename Iterator>
-  static bool EntriesFit(Iterator first, Iterator last) {
-    FitSummary summary;
+  static ZipList FromSortedRange(Iterator first, Iterator last) {
+    ZipList result;
+    const std::size_t value_inline_budget = ValueInlineBudgetForEntries(first, last);
     for (Iterator current = first; current != last; ++current) {
-      if (!AccumulateKey(current->first, &summary)) {
-        return false;
-      }
+      result.ConstructBack(std::move(current->first), std::move(current->second),
+                           value_inline_budget);
     }
-    return true;
+    return result;
+  }
+
+  std::vector<Entry> CollectEntriesWithUpdated(std::size_t index, const Value& value) const {
+    std::vector<Entry> entries;
+    entries.reserve(count_);
+    for (std::size_t i = 0; i < count_; ++i) {
+      entries.push_back({OwnedKeyAt(i), i == index ? value : ValueAt(i)});
+    }
+    return entries;
+  }
+
+  std::vector<Entry> CollectEntriesWithInserted(std::size_t index, const Key& key,
+                                                const Value& value) const {
+    std::vector<Entry> entries;
+    entries.reserve(count_ + 1);
+    for (std::size_t i = 0; i < index; ++i) {
+      entries.push_back({OwnedKeyAt(i), ValueAt(i)});
+    }
+    entries.push_back({key, value});
+    for (std::size_t i = index; i < count_; ++i) {
+      entries.push_back({OwnedKeyAt(i), ValueAt(i)});
+    }
+    return entries;
   }
 
   static std::vector<ZipList> PackEntriesIntoBlocks(std::vector<Entry> entries) {
-    std::vector<ZipList> blocks;
-    std::size_t begin = 0;
-    while (begin < entries.size()) {
-      std::size_t end = begin + 1;
-      if (!EntriesFit(entries.begin() + begin, entries.begin() + end)) {
-        throw std::logic_error("ZipList single entry exceeds packed capacity");
-      }
-      while (end < entries.size() &&
-             EntriesFit(entries.begin() + begin, entries.begin() + end + 1)) {
-        ++end;
-      }
-      std::vector<Entry> block_entries;
-      block_entries.reserve(end - begin);
-      for (std::size_t index = begin; index < end; ++index) {
-        block_entries.push_back(std::move(entries[index]));
-      }
-      blocks.push_back(FromSortedEntries(std::move(block_entries)));
-      begin = end;
-    }
-    return blocks;
+    return detail::PackPackedEntriesIntoBlocks<ZipList, FitSummary>(
+        entries, [](auto first, auto last) { return FromSortedRange(first, last); });
   }
 
   Key BorrowedKeyAt(std::size_t index) const {
@@ -930,9 +898,6 @@ class ZipList<PackedString, PackedString, TargetBytes> {
     }
 
     new (RawValueSlot(count_)) Value(std::forward<Text>(value));
-    if (ValueSlot(count_)->Size() > PackedString::kInlineCapacity) {
-      ++external_value_count_;
-    }
   }
 
   template <typename NodeKey, typename NodeValue>
@@ -946,7 +911,6 @@ class ZipList<PackedString, PackedString, TargetBytes> {
 
     const std::uint16_t previous_payload_used = payload_used_;
     const std::uint16_t previous_value_payload_used = value_payload_used_;
-    const std::uint16_t previous_external_value_count = external_value_count_;
     const std::size_t previous_external_key_count = ExternalKeyCount();
     const KeyRef key_ref = StoreKey(std::forward<NodeKey>(key));
     try {
@@ -954,7 +918,6 @@ class ZipList<PackedString, PackedString, TargetBytes> {
     } catch (...) {
       payload_used_ = previous_payload_used;
       value_payload_used_ = previous_value_payload_used;
-      external_value_count_ = previous_external_value_count;
       RestoreExternalKeyCount(previous_external_key_count);
       throw;
     }
@@ -1000,7 +963,6 @@ class ZipList<PackedString, PackedString, TargetBytes> {
     count_ = other->count_;
     payload_used_ = other->payload_used_;
     value_payload_used_ = other->value_payload_used_;
-    external_value_count_ = other->external_value_count_;
     external_keys_ = std::move(other->external_keys_);
 
     for (std::size_t i = 0; i < count_; ++i) {
@@ -1010,7 +972,6 @@ class ZipList<PackedString, PackedString, TargetBytes> {
     other->count_ = 0;
     other->payload_used_ = 0;
     other->value_payload_used_ = 0;
-    other->external_value_count_ = 0;
   }
 
   void Clear() noexcept {
@@ -1021,7 +982,6 @@ class ZipList<PackedString, PackedString, TargetBytes> {
     external_keys_.reset();
     payload_used_ = 0;
     value_payload_used_ = 0;
-    external_value_count_ = 0;
   }
 
   KeyRef key_refs_[kCapacity] = {};
@@ -1030,8 +990,12 @@ class ZipList<PackedString, PackedString, TargetBytes> {
   std::uint16_t count_ = 0;
   std::uint16_t payload_used_ = 0;
   std::uint16_t value_payload_used_ = 0;
-  std::uint16_t external_value_count_ = 0;
   std::unique_ptr<std::vector<PackedString>> external_keys_;
+
+  static_assert(sizeof(KeyRef) == 4, "packed map key ref must be 4 bytes");
+  static_assert(sizeof(count_) <= 2, "packed map count field must be at most uint16_t");
+  static_assert(sizeof(payload_used_) <= 2,
+                "packed map payload_used field must be at most uint16_t");
 
   std::vector<PackedString>& ExternalKeys() {
     if (external_keys_ == nullptr) {
@@ -1056,19 +1020,19 @@ class ZipList<PackedString, PackedString, TargetBytes> {
 
  public:
 #ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
-  static constexpr std::size_t DebugKeyRefBytesForTest() { return sizeof(KeyRef); }
-
-  static constexpr std::size_t DebugCountFieldBytesForTest() { return sizeof(ZipList::count_); }
-
-  static constexpr std::size_t DebugPayloadUsedFieldBytesForTest() {
-    return sizeof(ZipList::payload_used_);
-  }
-
   std::size_t DebugInlineValueBytesForTest() const { return value_payload_used_; }
 
-  std::size_t DebugExternalValueCountForTest() const { return external_value_count_; }
-
-  static constexpr bool DebugHasEagerExternalKeyVectorForTest() { return false; }
+  std::size_t DebugExternalValueCountForTest() const {
+    std::size_t external = 0;
+    for (std::size_t i = 0; i < count_; ++i) {
+      const Value* value = ValueSlot(i);
+      if (value->Size() > PackedString::kInlineCapacity &&
+          !(value->IsBorrowed() && PointerBelongsToPayload(value->Data()))) {
+        ++external;
+      }
+    }
+    return external;
+  }
 #endif
 };
 
@@ -1107,7 +1071,9 @@ class ZipList<PackedString, UnitValue, TargetBytes> {
 
   static constexpr std::size_t DefaultCapacity() { return kCapacity; }
 
+#ifdef IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS
   static constexpr bool UsesPackedStorageForTest() { return true; }
+#endif
 
   static ZipList FromSortedEntries(const std::vector<Entry>& entries) {
     std::vector<Entry> copy = entries;
@@ -1118,12 +1084,7 @@ class ZipList<PackedString, UnitValue, TargetBytes> {
     if (entries.size() > DefaultCapacity()) {
       throw std::invalid_argument("ZipList entries exceed capacity");
     }
-
-    ZipList result;
-    for (auto& entry : entries) {
-      result.ConstructBack(std::move(entry.first));
-    }
-    return result;
+    return FromSortedRange(entries.begin(), entries.end());
   }
 
   static std::vector<ZipList> PackSortedEntriesIntoBlocks(std::vector<Entry> entries) {
@@ -1139,16 +1100,8 @@ class ZipList<PackedString, UnitValue, TargetBytes> {
   bool Full() const { return count_ == DefaultCapacity() || RemainingPayload() == 0; }
 
   bool CanInsert(const Key& key, const Value&) const {
-    if (count_ == DefaultCapacity()) {
-      return false;
-    }
-    FitSummary summary;
-    for (std::size_t i = 0; i < count_; ++i) {
-      if (!AccumulateKey(KeyAt(i), &summary)) {
-        return false;
-      }
-    }
-    return AccumulateKey(key, &summary);
+    FitSummary summary{count_, payload_used_, HasExternalKey()};
+    return summary.Accumulate(key);
   }
 
   bool CanUpdate(std::size_t index, const Value&) const { return index < count_; }
@@ -1174,19 +1127,8 @@ class ZipList<PackedString, UnitValue, TargetBytes> {
 
   template <typename Comp>
   std::size_t LowerBound(const Key& key, const Comp& comp) const {
-    std::size_t first = 0;
-    std::size_t length = count_;
-    while (length > 0) {
-      const std::size_t half = length / 2;
-      const std::size_t middle = first + half;
-      if (comp(KeyAt(middle), key)) {
-        first = middle + 1;
-        length -= half + 1;
-      } else {
-        length = half;
-      }
-    }
-    return first;
+    return detail::ZipListLowerBound(
+        count_, key, comp, [this](std::size_t index) -> const Key& { return KeyAt(index); });
   }
 
   template <typename Comp>
@@ -1232,9 +1174,7 @@ class ZipList<PackedString, UnitValue, TargetBytes> {
     if (index >= count_) {
       throw std::out_of_range("ZipList update index out of range");
     }
-    if (!CanUpdate(index, value)) {
-      throw std::logic_error("ZipList payload capacity exceeded");
-    }
+    (void)value;
 
     ZipList result;
     for (std::size_t i = 0; i < count_; ++i) {
@@ -1249,20 +1189,10 @@ class ZipList<PackedString, UnitValue, TargetBytes> {
     }
     (void)value;
 
-    std::vector<Entry> entries;
-    entries.reserve(count_);
-    AppendTo(&entries);
-
-    for (std::size_t split = 1; split < entries.size(); ++split) {
-      if (EntriesFit(entries.begin(), entries.begin() + split) &&
-          EntriesFit(entries.begin() + split, entries.end())) {
-        std::vector<Entry> left_entries(entries.begin(), entries.begin() + split);
-        std::vector<Entry> right_entries(entries.begin() + split, entries.end());
-        return {FromSortedEntries(left_entries), FromSortedEntries(right_entries)};
-      }
-    }
-
-    throw std::logic_error("ZipList split update entries exceed packed capacity");
+    std::vector<Entry> entries = ToVector();
+    return detail::SplitPackedEntriesPair<ZipList, FitSummary>(
+        entries, "ZipList split update entries exceed packed capacity",
+        [](auto first, auto last) { return FromSortedRange(first, last); });
   }
 
   std::vector<ZipList> SplitWithUpdatedBlocks(std::size_t index, const Value& value) const {
@@ -1271,10 +1201,7 @@ class ZipList<PackedString, UnitValue, TargetBytes> {
     }
     (void)value;
 
-    std::vector<Entry> entries;
-    entries.reserve(count_);
-    AppendTo(&entries);
-    return PackEntriesIntoBlocks(std::move(entries));
+    return PackEntriesIntoBlocks(ToVector());
   }
 
   ZipList WithErased(std::size_t index) const {
@@ -1297,26 +1224,10 @@ class ZipList<PackedString, UnitValue, TargetBytes> {
       throw std::out_of_range("ZipList split insert index out of range");
     }
 
-    std::vector<Entry> entries;
-    entries.reserve(count_ + 1);
-    for (std::size_t i = 0; i < index; ++i) {
-      entries.push_back({KeyAt(i), StaticValue()});
-    }
-    entries.push_back({key, value});
-    for (std::size_t i = index; i < count_; ++i) {
-      entries.push_back({KeyAt(i), StaticValue()});
-    }
-
-    for (std::size_t split = 1; split < entries.size(); ++split) {
-      if (EntriesFit(entries.begin(), entries.begin() + split) &&
-          EntriesFit(entries.begin() + split, entries.end())) {
-        std::vector<Entry> left_entries(entries.begin(), entries.begin() + split);
-        std::vector<Entry> right_entries(entries.begin() + split, entries.end());
-        return {FromSortedEntries(left_entries), FromSortedEntries(right_entries)};
-      }
-    }
-
-    throw std::logic_error("ZipList split entries exceed packed capacity");
+    std::vector<Entry> entries = CollectEntriesWithInserted(index, key, value);
+    return detail::SplitPackedEntriesPair<ZipList, FitSummary>(
+        entries, "ZipList split entries exceed packed capacity",
+        [](auto first, auto last) { return FromSortedRange(first, last); });
   }
 
   std::vector<ZipList> SplitWithInsertedBlocks(std::size_t index, const Key& key,
@@ -1325,31 +1236,18 @@ class ZipList<PackedString, UnitValue, TargetBytes> {
       throw std::out_of_range("ZipList split insert index out of range");
     }
 
-    std::vector<Entry> entries;
-    entries.reserve(count_ + 1);
-    for (std::size_t i = 0; i < index; ++i) {
-      entries.push_back({KeyAt(i), StaticValue()});
-    }
-    entries.push_back({key, value});
-    for (std::size_t i = index; i < count_; ++i) {
-      entries.push_back({KeyAt(i), StaticValue()});
-    }
-    return PackEntriesIntoBlocks(std::move(entries));
+    return PackEntriesIntoBlocks(CollectEntriesWithInserted(index, key, value));
   }
 
   static bool CanMerge(const ZipList& left, const ZipList& right) {
-    FitSummary summary;
-    for (std::size_t i = 0; i < left.Count(); ++i) {
-      if (!AccumulateKey(left.KeyAt(i), &summary)) {
-        return false;
-      }
+    const std::size_t total_count = left.count_ + right.count_;
+    if (total_count > DefaultCapacity()) {
+      return false;
     }
-    for (std::size_t i = 0; i < right.Count(); ++i) {
-      if (!AccumulateKey(right.KeyAt(i), &summary)) {
-        return false;
-      }
+    if (left.HasExternalKey() || right.HasExternalKey()) {
+      return total_count <= 1;
     }
-    return true;
+    return left.payload_used_ <= kPayloadBytes - right.payload_used_;
   }
 
   static ZipList Merged(const ZipList& left, const ZipList& right) {
@@ -1421,68 +1319,36 @@ class ZipList<PackedString, UnitValue, TargetBytes> {
 
   static bool UsesExternalPayload(const Key& key) { return key.Size() > kPayloadBytes; }
 
-  struct FitSummary {
-    std::size_t count = 0;
-    std::size_t inline_bytes = 0;
-    bool has_external_entry = false;
-  };
+  bool HasExternalKey() const noexcept { return count_ == 1 && UsesExternalPayload(KeyAt(0)); }
 
-  static bool SummaryFits(const FitSummary& summary) {
-    if (summary.count > DefaultCapacity()) {
-      return false;
-    }
-    if (summary.has_external_entry) {
-      return summary.count == 1;
-    }
-    return summary.inline_bytes <= kPayloadBytes;
-  }
-
-  static bool AccumulateKey(const Key& key, FitSummary* summary) {
-    ++summary->count;
-    if (UsesExternalPayload(key)) {
-      summary->has_external_entry = true;
-    } else {
-      const std::size_t key_bytes = key.Size();
-      if (key_bytes > kPayloadBytes - summary->inline_bytes) {
-        return false;
-      }
-      summary->inline_bytes += key_bytes;
-    }
-    return SummaryFits(*summary);
-  }
+  using FitSummary = detail::PackedFitSummary<kCapacity, kPayloadBytes>;
 
   template <typename Iterator>
-  static bool EntriesFit(Iterator first, Iterator last) {
-    FitSummary summary;
+  static ZipList FromSortedRange(Iterator first, Iterator last) {
+    ZipList result;
     for (Iterator current = first; current != last; ++current) {
-      if (!AccumulateKey(current->first, &summary)) {
-        return false;
-      }
+      result.ConstructBack(std::move(current->first));
     }
-    return true;
+    return result;
+  }
+
+  std::vector<Entry> CollectEntriesWithInserted(std::size_t index, const Key& key,
+                                                const Value& value) const {
+    std::vector<Entry> entries;
+    entries.reserve(count_ + 1);
+    for (std::size_t i = 0; i < index; ++i) {
+      entries.push_back({KeyAt(i), StaticValue()});
+    }
+    entries.push_back({key, value});
+    for (std::size_t i = index; i < count_; ++i) {
+      entries.push_back({KeyAt(i), StaticValue()});
+    }
+    return entries;
   }
 
   static std::vector<ZipList> PackEntriesIntoBlocks(std::vector<Entry> entries) {
-    std::vector<ZipList> blocks;
-    std::size_t begin = 0;
-    while (begin < entries.size()) {
-      std::size_t end = begin + 1;
-      if (!EntriesFit(entries.begin() + begin, entries.begin() + end)) {
-        throw std::logic_error("ZipList single entry exceeds packed capacity");
-      }
-      while (end < entries.size() &&
-             EntriesFit(entries.begin() + begin, entries.begin() + end + 1)) {
-        ++end;
-      }
-      std::vector<Entry> block_entries;
-      block_entries.reserve(end - begin);
-      for (std::size_t index = begin; index < end; ++index) {
-        block_entries.push_back(std::move(entries[index]));
-      }
-      blocks.push_back(FromSortedEntries(std::move(block_entries)));
-      begin = end;
-    }
-    return blocks;
+    return detail::PackPackedEntriesIntoBlocks<ZipList, FitSummary>(
+        entries, [](auto first, auto last) { return FromSortedRange(first, last); });
   }
 
   std::string_view StoreBytes(const PackedString& text) {

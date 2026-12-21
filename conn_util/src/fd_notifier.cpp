@@ -4,9 +4,8 @@
 #include <unistd.h>
 
 #include <cerrno>
-#include <cstring>
 #include <string>
-#include <type_traits>
+#include <system_error>
 
 #include "conn_util/socket_utils.h"
 
@@ -14,17 +13,7 @@ namespace conn_util {
 
 namespace {
 
-std::string SystemErrorMessage(int errnum) {
-  char buf[128] = {};
-  auto format = [&](auto res) -> std::string {
-    if constexpr (std::is_same_v<decltype(res), char*>) {
-      return res != nullptr ? std::string(res) : "errno " + std::to_string(errnum);
-    } else {
-      return res == 0 ? std::string(buf) : "errno " + std::to_string(errnum);
-    }
-  };
-  return format(strerror_r(errnum, buf, sizeof(buf)));
-}
+std::string SystemErrorMessage(int errnum) { return std::system_category().message(errnum); }
 
 }  // namespace
 
