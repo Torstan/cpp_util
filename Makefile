@@ -1,4 +1,4 @@
-SUBDIRS := computational_geometry concurrent_queue conn_util immutable_container redis
+SUBDIRS := computational_geometry concurrent_queue conn_util immutable_container redis signal_backtrace
 
 .PHONY: all test clean format lint test-lint build-asan test-asan build-ubsan test-ubsan build-tsan test-tsan test-sanitizers help $(SUBDIRS)
 

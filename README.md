@@ -13,16 +13,22 @@ This repository contains small C++17 utility projects and experiments.
 - `immutable_container`: immutable data structures, starting with a
   persistent AVL-backed ordered key-value tree.
 - `redis`: RESP2 pack/unpack helpers for Redis protocol messages.
+- `signal_backtrace`: C/C++ signal handler and backtrace library (originating
+  from `shbt`, preserving `include/shbt/*` headers and `shbt_*` APIs) with
+  best-effort and worker-thread modes, `libunwind` stack unwinding, symbol
+  demangling, and C++ exception backtraces.
 
 ## Build, Test, And Lint
 
-Full test and lint verification requires GNU Make, Python 3, a C++17 compiler,
+Full test and lint verification requires GNU Make, CMake, Python 3, a C11/C++17
+toolchain, `libunwind` (on Linux; macOS uses the system SDK `libunwind`),
 `clang-format`, and `clang-tidy` (on macOS install LLVM via `brew install llvm`;
 on Linux install via `apt install clang-format clang-tidy`).
 
 Run all functional tests, the lint self-test, and repository-wide format +
 `clang-tidy` checks under strict compiler warnings (`-Werror`, isolating
-third-party code):
+third-party code; `signal_backtrace` is a C11/C++11 CMake library built via its
+thin `Makefile` wrapper and is currently excluded from the C++17 lint gate):
 
 ```bash
 make test

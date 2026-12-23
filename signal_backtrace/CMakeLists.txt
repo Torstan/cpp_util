@@ -22,6 +22,15 @@ set(CMAKE_CXX_STANDARD_REQUIRED TRUE)
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fPIC -g -Wall -Wextra")
 set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -O0")
 
+if (APPLE)
+  # Preserve Darwin extensions (MAP_ANONYMOUS, NSIG, clock_gettime) alongside
+  # _XOPEN_SOURCE in POSIX source files.
+  add_compile_definitions(_DARWIN_C_SOURCE)
+elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  # Preserve glibc BSD/misc mmap flags (MAP_ANONYMOUS) alongside _XOPEN_SOURCE.
+  add_compile_definitions(_DEFAULT_SOURCE)
+endif ()
+
 set(SHBT_SANITIZER "" CACHE STRING "Enable sanitizer instrumentation")
 set_property(CACHE SHBT_SANITIZER PROPERTY STRINGS "" address undefined thread)
 if (SHBT_SANITIZER)

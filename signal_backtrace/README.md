@@ -1,4 +1,12 @@
-# SHBT: Signal Handler/Backtrace library
+# signal_backtrace (SHBT): Signal Handler / Backtrace Library
+
+`signal_backtrace` is the `cpp_util` subproject derived from
+[ndryden/shbt](https://github.com/ndryden/shbt) (with local C++ exception
+backtrace, concurrency, and worker-mode extensions). To keep existing callers
+compatible, the public headers (`include/shbt/*`), C/C++ symbols (`shbt_*`,
+`namespace shbt`), environment variables (`SHBT_WORKER_MODE`,
+`SHBT_SIGNAL_EXIT_ACTION`), and CMake library target (`shbt`) retain the `shbt`
+names.
 
 _Note: SHBT is still in early development and APIs may change._
 
@@ -36,6 +44,7 @@ OS | Architecture
 Linux | x86-64
 Linux | POWER / PPC64
 macOS | x86-64
+macOS | ARM64 (Apple Silicon)
 
 If you would like to test and/or port SHBT to a different OS / arch
 combination, please feel free.
@@ -48,18 +57,28 @@ will need a standard C/C++ toolchain and
 [the LLVM version](https://github.com/llvm-mirror/libunwind)),
 which is probably installed by default with your toolchain.
 
-_Note_: On macOS, libunwind is not installed automatically. The
-easiest solution is to use Homebrew to install LLVM and then point
-CMake to it with `-D LIBUNWIND_DIR`.
+_Note_: On macOS, CMake automatically uses the system SDK `libunwind.h` backed
+by `libSystem`. You can still point CMake to a custom or Homebrew LLVM
+`libunwind` installation with `-DLIBUNWIND_DIR=/opt/homebrew/opt/llvm`.
 
-A simple build and install is the following:
+Build and test through the `cpp_util` `Makefile` wrapper (runs both best-effort
+and `SHBT_WORKER_MODE=1` test passes):
+```bash
+make -C signal_backtrace test
+make -C signal_backtrace test-sanitizers
 ```
-cd shbt
-mkdir build install
-cd build
-cmake -D CMAKE_INSTALL_PREFIX=../install ..
-make
-make install
+
+Or run the CMake build and install directly:
+```bash
+cd signal_backtrace
+cmake -S . -B build -DCMAKE_INSTALL_PREFIX=install
+cmake --build build
+cmake --install build
+```
+
+You can also run the standalone multi-build regression script:
+```bash
+bash signal_backtrace/scripts/run_all_tests.sh
 ```
 
 ### Example
@@ -145,8 +164,20 @@ Coming soon...
 
 ## Testing
 
-There is no comprehensive set of tests (yet), but see `tests` for some
-examples of triggering signals and catching them.
+Run `make -C signal_backtrace test` / `make -C signal_backtrace test-sanitizers`
+or `bash signal_backtrace/scripts/run_all_tests.sh`. Every CTest suite is run
+twice: once in default best-effort mode and once with `SHBT_WORKER_MODE=1`.
+
+Platform test boundaries:
+- On **macOS**, `altstack_retry` (GNU ld `-Wl,--wrap`) and the three
+  `dlclose_*` unload tests (`dlclose_cleanup`, `dlclose_altstack_thread`,
+  `worker_dlclose_active`) are skipped because Apple `ld64` does not support
+  `--wrap` and Apple `dyld` marks `libshbt.dylib` as non-unloadable due to the
+  `thread_local` TLV descriptors (`MH_HAS_TLV_DESCRIPTORS`) in
+  `src/shbt_backtrace.cpp`. All of these tests remain enabled on Linux.
+- On **ARM64 / non-x86_64**, hardware-trap tests for `ill` and integer
+  divide-by-zero (`intdiv`, `intdiv2`, `intdiv3`) are skipped because AArch64
+  integer division by zero does not raise `SIGFPE`.
 
 ## Versioning
 
