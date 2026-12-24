@@ -2,6 +2,10 @@
 
 This repository contains small C++17 utility projects and experiments.
 
+Architecture overview: [AGENTS.md](AGENTS.md) and
+[architecture.html](architecture.html). Design decisions:
+[DECISIONS.md](DECISIONS.md).
+
 ## Projects
 
 - `computational_geometry`: two-dimensional geometry primitives, polygon helpers,

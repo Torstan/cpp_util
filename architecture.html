@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cpp_util architecture</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1f2328; --muted: #57606a; --card: #f6f8fa; --line: #d0d7de;
+    --build: #0969da; --run: #1a7f37; --opt: #8c959f; --warn: #9a6700; --accent: #8250df;
+    --lib: #eef6ff; --dep: #f5f0ff; --gate: #fff8e5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1117; --fg: #e6edf3; --muted: #8d96a0; --card: #161b22; --line: #30363d;
+      --build: #4493f8; --run: #3fb950; --opt: #6e7681; --warn: #d29922; --accent: #a371f7;
+      --lib: #10243e; --dep: #221a36; --gate: #2b2210;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+  header, main { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
+  header { padding-top: 28px; }
+  h1 { font-size: 26px; margin: 0 0 6px; }
+  h2 { font-size: 20px; margin: 40px 0 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+  h3 { font-size: 16px; margin: 20px 0 6px; }
+  p.lead { font-size: 16px; color: var(--muted); margin: 0 0 12px; }
+  nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 4px; }
+  nav a { padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; text-decoration: none; color: var(--fg); font-size: 13px; }
+  nav a:hover, nav a:focus { border-color: var(--build); outline: none; }
+  a { color: var(--build); }
+  code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--card); padding: 1px 4px; border-radius: 4px; }
+  .diagram { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px; overflow-x: auto; }
+  svg { display: block; width: 100%; height: auto; min-width: 900px; }
+  svg text { fill: var(--fg); font-family: inherit; }
+  svg .muted { fill: var(--muted); }
+  svg .box { stroke: var(--line); stroke-width: 1.2; }
+  svg .lib { fill: var(--lib); }
+  svg .gate { fill: var(--gate); }
+  svg .dep { fill: var(--dep); }
+  svg .plain { fill: var(--bg); }
+  svg .opt { stroke-dasharray: 5 4; }
+  svg .e-build { stroke: var(--build); stroke-width: 1.8; fill: none; }
+  svg .e-run { stroke: var(--run); stroke-width: 1.8; fill: none; }
+  svg .e-opt { stroke: var(--opt); stroke-width: 1.5; fill: none; stroke-dasharray: 5 4; }
+  svg .e-warn { stroke: var(--warn); stroke-width: 1.6; fill: none; stroke-dasharray: 6 4; }
+  svg .lbl { font-size: 12px; }
+  svg .lbl-b { font-size: 12px; fill: var(--build); }
+  svg .lbl-r { font-size: 12px; fill: var(--run); }
+  svg .lbl-w { font-size: 12px; fill: var(--warn); }
+  svg a:focus rect, svg a:hover rect { stroke: var(--build); stroke-width: 2.4; }
+  svg a { outline: none; }
+  .legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; color: var(--muted); margin: 8px 2px 0; }
+  .legend span::before { content: ""; display: inline-block; width: 26px; height: 0; margin-right: 6px; vertical-align: middle; border-top: 2px solid; }
+  .lg-build::before { border-color: var(--build) !important; }
+  .lg-run::before { border-color: var(--run) !important; }
+  .lg-opt::before { border-color: var(--opt) !important; border-top-style: dashed !important; }
+  .lg-warn::before { border-color: var(--warn) !important; border-top-style: dashed !important; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; margin: 8px 0; }
+  th, td { border: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { background: var(--card); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .card h3 { margin-top: 0; }
+  .note { border-left: 3px solid var(--warn); padding: 6px 12px; background: var(--card); margin: 10px 0; }
+  ul { padding-left: 20px; }
+  footer { max-width: 1180px; margin: 40px auto; padding: 0 24px; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>cpp_util architecture</h1>
+  <p class="lead">Six independent C++ utility libraries for application code (geometry, concurrent queues,
+    POSIX connections, persistent containers, Redis RESP2, crash backtraces), built and gated from one root
+    <code>Makefile</code>. No library depends on another.</p>
+  <nav aria-label="Sections">
+    <a href="#overview">Overview</a>
+    <a href="#immutable_container">immutable_container</a>
+    <a href="#redis">redis</a>
+    <a href="#signal_backtrace">signal_backtrace</a>
+    <a href="#concurrent_queue">concurrent_queue</a>
+    <a href="#small">conn_util &amp; computational_geometry</a>
+    <a href="#decisions">Decisions &amp; gaps</a>
+  </nav>
+</header>
+<main>
+
+<h2 id="overview">Layered overview</h2>
+<p>Two entry paths: developers and CI drive the <strong>build and gate layer</strong> (blue); application code
+  includes headers or links libraries at <strong>runtime</strong> (green). The build path never runs inside the
+  application, and the libraries share no runtime state.</p>
+<div class="diagram">
+<svg viewBox="0 0 1140 600" role="img" aria-labelledby="ov-title">
+  <title id="ov-title">Layered overview of cpp_util: build and gate layer, six libraries, external dependencies</title>
+  <defs>
+    <marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--build)"/></marker>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--run)"/></marker>
+    <marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--opt)"/></marker>
+  </defs>
+
+  <!-- layer labels -->
+  <text x="6" y="14" class="lbl muted">ENTRY</text>
+  <text x="6" y="104" class="lbl muted">BUILD &amp; GATE</text>
+  <text x="6" y="312" class="lbl muted">LIBRARIES</text>
+  <text x="6" y="462" class="lbl muted">EXTERNAL DEPENDENCIES</text>
+
+  <!-- entry -->
+  <rect x="380" y="22" width="360" height="46" rx="8" class="box plain"/>
+  <text x="560" y="42" text-anchor="middle" font-weight="600">Developer / CI</text>
+  <text x="560" y="60" text-anchor="middle" class="lbl muted">runs make targets at the repository root</text>
+
+  <rect x="800" y="22" width="300" height="46" rx="8" class="box plain"/>
+  <text x="950" y="42" text-anchor="middle" font-weight="600">Application code</text>
+  <text x="950" y="60" text-anchor="middle" class="lbl muted">#include headers / link conn_util, libshbt</text>
+
+  <!-- build layer -->
+  <rect x="380" y="112" width="360" height="56" rx="8" class="box gate"/>
+  <text x="560" y="134" text-anchor="middle" font-weight="600">Root Makefile</text>
+  <text x="560" y="154" text-anchor="middle" class="lbl muted">loops SUBDIRS: all · test · test-{asan,ubsan,tsan} · clean</text>
+  <line x1="560" y1="68" x2="560" y2="110" class="e-build" marker-end="url(#ab)"/>
+  <text x="566" y="94" class="lbl-b">make test / test-sanitizers / lint</text>
+
+  <rect x="20" y="112" width="300" height="56" rx="8" class="box gate"/>
+  <text x="170" y="134" text-anchor="middle" font-weight="600">scripts/lint.sh + lint_self_test.sh</text>
+  <text x="170" y="154" text-anchor="middle" class="lbl muted">clang-format check + clang-tidy (LLVM tools)</text>
+  <line x1="380" y1="140" x2="322" y2="140" class="e-build" marker-end="url(#ab)"/>
+  <text x="326" y="132" class="lbl-b">test</text>
+
+  <rect x="800" y="108" width="300" height="40" rx="8" class="box plain"/>
+  <text x="950" y="124" text-anchor="middle" class="lbl">WERROR=1 by default</text>
+  <text x="950" y="140" text-anchor="middle" class="lbl muted">SANITIZER=asan|ubsan|tsan → isolated build-*/</text>
+
+  <rect x="20" y="206" width="898" height="56" rx="8" class="box gate"/>
+  <text x="469" y="228" text-anchor="middle" font-weight="600">mk/common.mk (included by the five C++17 subprojects)</text>
+  <text x="469" y="248" text-anchor="middle" class="lbl muted">-std=c++17, strict warnings, sanitizer build dirs, per-subproject lint target</text>
+  <path d="M470,168 L470,204" class="e-build" marker-end="url(#ab)"/>
+  <text x="476" y="190" class="lbl-b">make -C &lt;dir&gt; &lt;target&gt;</text>
+  <path d="M170,168 L170,204" class="e-build" marker-end="url(#ab)"/>
+  <text x="176" y="190" class="lbl-b">lints 5 C++17 subprojects</text>
+
+  <rect x="930" y="206" width="170" height="56" rx="8" class="box gate"/>
+  <text x="1015" y="226" text-anchor="middle" font-weight="600" class="lbl">Makefile → CMake</text>
+  <text x="1015" y="244" text-anchor="middle" class="lbl muted">CTest × 2 modes</text>
+  <text x="1015" y="257" text-anchor="middle" class="lbl muted">not in lint gate</text>
+  <path d="M740,160 L1015,160 L1015,204" class="e-build" marker-end="url(#ab)"/>
+  <text x="1022" y="190" class="lbl-b">make -C</text>
+
+  <!-- runtime bus -->
+  <path d="M1100,45 L1125,45 L1125,290 L20,290" class="e-run"/>
+  <text x="1118" y="282" text-anchor="end" class="lbl-r">include / link</text>
+  <line x1="105" y1="290" x2="105" y2="318" class="e-run" marker-end="url(#ar)"/>
+  <line x1="287" y1="290" x2="287" y2="318" class="e-run" marker-end="url(#ar)"/>
+  <line x1="469" y1="290" x2="469" y2="318" class="e-run" marker-end="url(#ar)"/>
+  <line x1="651" y1="290" x2="651" y2="318" class="e-run" marker-end="url(#ar)"/>
+  <line x1="833" y1="290" x2="833" y2="318" class="e-run" marker-end="url(#ar)"/>
+  <line x1="1015" y1="290" x2="1015" y2="318" class="e-run" marker-end="url(#ar)"/>
+
+  <!-- libraries -->
+  <a href="#small" aria-label="computational_geometry details">
+    <rect x="20" y="320" width="170" height="104" rx="8" class="box lib"/>
+    <text x="105" y="342" text-anchor="middle" font-weight="600" class="lbl">computational_geometry</text>
+    <text x="105" y="362" text-anchor="middle" class="lbl muted">header-only</text>
+    <text x="105" y="382" text-anchor="middle" class="lbl">Point · Circle · Segment</text>
+    <text x="105" y="400" text-anchor="middle" class="lbl">RangeTree · KdTree</text>
+    <text x="105" y="416" text-anchor="middle" class="lbl muted">stdlib only</text>
+  </a>
+  <a href="#concurrent_queue" aria-label="concurrent_queue details">
+    <rect x="202" y="320" width="170" height="104" rx="8" class="box lib"/>
+    <text x="287" y="342" text-anchor="middle" font-weight="600" class="lbl">concurrent_queue</text>
+    <text x="287" y="362" text-anchor="middle" class="lbl muted">header-only</text>
+    <text x="287" y="382" text-anchor="middle" class="lbl">5 queues + moodycamel</text>
+    <text x="287" y="400" text-anchor="middle" class="lbl">tests · bench drivers</text>
+    <text x="287" y="416" text-anchor="middle" class="lbl muted">std::thread in tests</text>
+  </a>
+  <a href="#small" aria-label="conn_util details">
+    <rect x="384" y="320" width="170" height="104" rx="8" class="box lib"/>
+    <text x="469" y="342" text-anchor="middle" font-weight="600" class="lbl">conn_util</text>
+    <text x="469" y="362" text-anchor="middle" class="lbl muted">compiled (src/*.cpp)</text>
+    <text x="469" y="382" text-anchor="middle" class="lbl">Endpoint · socket utils</text>
+    <text x="469" y="400" text-anchor="middle" class="lbl">FdNotifier · Status</text>
+  </a>
+  <a href="#immutable_container" aria-label="immutable_container details">
+    <rect x="566" y="320" width="170" height="104" rx="8" class="box lib"/>
+    <text x="651" y="342" text-anchor="middle" font-weight="600" class="lbl">immutable_container</text>
+    <text x="651" y="362" text-anchor="middle" class="lbl muted">header-only</text>
+    <text x="651" y="382" text-anchor="middle" class="lbl">ImtMap · ImtSet facades</text>
+    <text x="651" y="400" text-anchor="middle" class="lbl">4 Tree backends</text>
+  </a>
+  <a href="#redis" aria-label="redis details">
+    <rect x="748" y="320" width="170" height="104" rx="8" class="box lib"/>
+    <text x="833" y="342" text-anchor="middle" font-weight="600" class="lbl">redis</text>
+    <text x="833" y="362" text-anchor="middle" class="lbl muted">header-only resp.h</text>
+    <text x="833" y="382" text-anchor="middle" class="lbl">Pack* · UnpackOne</text>
+    <text x="833" y="400" text-anchor="middle" class="lbl">caller-owned buffers</text>
+    <text x="833" y="416" text-anchor="middle" class="lbl muted">stdlib only</text>
+  </a>
+  <a href="#signal_backtrace" aria-label="signal_backtrace details">
+    <rect x="930" y="320" width="170" height="104" rx="8" class="box lib"/>
+    <text x="1015" y="342" text-anchor="middle" font-weight="600" class="lbl">signal_backtrace</text>
+    <text x="1015" y="362" text-anchor="middle" class="lbl muted">C11/C++11 lib (shbt)</text>
+    <text x="1015" y="382" text-anchor="middle" class="lbl">signal handlers</text>
+    <text x="1015" y="400" text-anchor="middle" class="lbl">backtrace · worker mode</text>
+  </a>
+
+  <!-- dependencies -->
+  <rect x="202" y="472" width="170" height="50" rx="8" class="box dep opt"/>
+  <text x="287" y="493" text-anchor="middle" class="lbl">TBB (optional)</text>
+  <text x="287" y="510" text-anchor="middle" class="lbl muted">all-with-tbb benchmark</text>
+  <line x1="287" y1="424" x2="287" y2="470" class="e-opt" marker-end="url(#ao)"/>
+
+  <rect x="384" y="472" width="170" height="50" rx="8" class="box dep"/>
+  <text x="469" y="493" text-anchor="middle" class="lbl">POSIX sockets / pipes</text>
+  <text x="469" y="510" text-anchor="middle" class="lbl muted">fds returned to caller</text>
+  <line x1="469" y1="424" x2="469" y2="470" class="e-run" marker-end="url(#ar)"/>
+
+  <rect x="566" y="472" width="170" height="50" rx="8" class="box dep opt"/>
+  <text x="651" y="493" text-anchor="middle" class="lbl">jemalloc submodule</text>
+  <text x="651" y="510" text-anchor="middle" class="lbl muted">bench-jemalloc only</text>
+  <line x1="651" y1="424" x2="651" y2="470" class="e-opt" marker-end="url(#ao)"/>
+
+  <rect x="748" y="472" width="170" height="50" rx="8" class="box dep opt"/>
+  <text x="833" y="493" text-anchor="middle" class="lbl">MPI (optional)</text>
+  <text x="833" y="510" text-anchor="middle" class="lbl muted">SHBT_ENABLE_MPI=YES</text>
+  <path d="M960,424 L900,470" class="e-opt" marker-end="url(#ao)"/>
+
+  <rect x="930" y="472" width="170" height="50" rx="8" class="box dep"/>
+  <text x="1015" y="493" text-anchor="middle" class="lbl">libunwind · pthreads</text>
+  <text x="1015" y="510" text-anchor="middle" class="lbl muted">macOS: system SDK</text>
+  <line x1="1015" y1="424" x2="1015" y2="470" class="e-run" marker-end="url(#ar)"/>
+
+  <text x="20" y="560" class="lbl muted">Failure isolation: libraries share no state, so a defect or failed gate in one subproject does not change another's runtime behavior;</text>
+  <text x="20" y="578" class="lbl muted">the root make loops stop at the first failing subproject (|| exit), so later subprojects are not built or tested in that run.</text>
+</svg>
+</div>
+<div class="legend">
+  <span class="lg-build">build / gate call</span>
+  <span class="lg-run">runtime include / link / call</span>
+  <span class="lg-opt">optional dependency</span>
+  <span class="lg-warn">known gap</span>
+</div>
+
+<h2 id="immutable_container">immutable_container: versions and backend promotion</h2>
+<p>Users: code that needs cheap snapshots of ordered maps/sets. Entry points:
+  <a href="immutable_container/include/immutable_container/imt_map.h"><code>imt_map.h</code></a>,
+  <a href="immutable_container/include/immutable_container/imt_set.h"><code>imt_set.h</code></a>. Every write returns
+  a new version; older versions keep their reference-counted nodes. <code>ImtMap</code>/<code>ImtSet</code> forward to a
+  <code>Tree</code> backend template argument:</p>
+<table>
+  <tr><th>Backend</th><th>Header</th><th>Shape</th><th>Iteration order</th><th>Record</th></tr>
+  <tr><td><code>ImmutableTree</code> (default)</td><td><a href="immutable_container/include/immutable_container/immutable_tree.h">immutable_tree.h</a></td><td>persistent AVL, one entry per node, path copying</td><td><code>Comp</code> order</td><td>—</td></tr>
+  <tr><td><code>ImmutableBlockTree</code> (experimental)</td><td><a href="immutable_container/include/immutable_container/immutable_block_tree.h">immutable_block_tree.h</a></td><td>AVL of sorted zip-list blocks (2048/4096 B)</td><td><code>Comp</code> order</td><td><a href="immutable_container/reports/immutable_tree_vs_block_tree.html">benchmark report</a></td></tr>
+  <tr><td><code>AdaptiveImmutableTree</code></td><td><a href="immutable_container/include/immutable_container/adaptive_immutable_tree.h">adaptive_immutable_tree.h</a></td><td>compact block → AVL</td><td><code>Comp</code> order</td><td><a href="DECISIONS.md#d001-adaptive-storage-for-immutable-string-collections">D001</a></td></tr>
+  <tr><td><code>AdaptiveImmutableHash</code></td><td><a href="immutable_container/include/immutable_container/immutable_hash_trie.h">immutable_hash_trie.h</a></td><td>compact block → chunked Hash-Trie (8-way, leaves ≤ 32 entries / 2048 B)</td><td>hash order once promoted</td><td><a href="DECISIONS.md#d002-persistent-chunked-hash-trie-for-large-string-collections">D002</a></td></tr>
+</table>
+<h3>Adaptive backends: representation lifecycle of one version chain</h3>
+<div class="diagram">
+<svg viewBox="0 0 1000 320" role="img" aria-labelledby="ic-title">
+  <title id="ic-title">State diagram: Empty, Compact block, Promoted AVL or Hash-Trie</title>
+  <defs>
+    <marker id="aa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker>
+  </defs>
+  <style>.e-st{stroke:var(--accent);stroke-width:1.8;fill:none}</style>
+  <rect x="40" y="110" width="160" height="70" rx="35" class="box plain"/>
+  <text x="120" y="142" text-anchor="middle" font-weight="600">Empty</text>
+  <text x="120" y="162" text-anchor="middle" class="lbl muted">no storage</text>
+
+  <rect x="400" y="30" width="220" height="80" rx="12" class="box lib"/>
+  <text x="510" y="58" text-anchor="middle" font-weight="600">Compact block</text>
+  <text x="510" y="78" text-anchor="middle" class="lbl muted">one sorted ref-counted byte block</text>
+  <text x="510" y="96" text-anchor="middle" class="lbl muted">default ≤ 128 entries / 4096 B (Hash)</text>
+
+  <rect x="400" y="190" width="220" height="80" rx="12" class="box lib"/>
+  <text x="510" y="218" text-anchor="middle" font-weight="600">Promoted</text>
+  <text x="510" y="238" text-anchor="middle" class="lbl muted">AVL (AdaptiveImmutableTree) or</text>
+  <text x="510" y="256" text-anchor="middle" class="lbl muted">Hash-Trie (AdaptiveImmutableHash)</text>
+
+  <path d="M200,130 C280,80 330,70 398,70" class="e-st" marker-end="url(#aa)"/>
+  <text x="255" y="62" class="lbl">write within limits</text>
+  <path d="M200,160 C280,210 330,230 398,230" class="e-st" marker-end="url(#aa)"/>
+  <text x="228" y="250" class="lbl">bulk / write above limits</text>
+  <path d="M510,110 L510,188" class="e-st" marker-end="url(#aa)"/>
+  <text x="518" y="146" class="lbl">crossing entry or byte limit:</text>
+  <text x="518" y="162" class="lbl">rebuild once</text>
+  <path d="M620,50 C700,20 700,110 622,90" class="e-st" marker-end="url(#aa)"/>
+  <text x="700" y="52" class="lbl">write: copy block into new version</text>
+  <path d="M620,210 C700,180 700,270 622,250" class="e-st" marker-end="url(#aa)"/>
+  <text x="700" y="212" class="lbl">write: path copy; stays promoted</text>
+  <text x="700" y="228" class="lbl">while nonempty (no demotion)</text>
+  <path d="M400,250 C250,300 120,280 110,182" class="e-st" marker-end="url(#aa)"/>
+  <text x="170" y="306" class="lbl">erase last entry → next write re-selects</text>
+  <path d="M400,40 C300,10 180,40 130,108" class="e-st" marker-end="url(#aa)"/>
+  <text x="170" y="22" class="lbl">erase last entry</text>
+</svg>
+</div>
+<ul>
+  <li>Ownership: each version owns its root through intrusive counts (<code>NonAtomicRefCount</code> by default;
+    <code>AtomicRefCount</code> only makes cross-thread copy/destroy safe, not compound updates).</li>
+  <li>Invariant: pointers and views returned by <code>Find</code>/<code>FindView</code> stay valid only while a version
+    sharing that storage is alive. Batch input views are borrowed only for the duration of the call.</li>
+</ul>
+
+<h2 id="redis">redis: stateless RESP2 pack/unpack</h2>
+<p>Users: networking code speaking RESP2. Entry point:
+  <a href="redis/include/redis/resp.h"><code>redis/include/redis/resp.h</code></a>. All storage is caller-owned; the
+  library keeps no stream state and <code>UnpackOne</code> never allocates.</p>
+<div class="diagram">
+<svg viewBox="0 0 1000 350" role="img" aria-labelledby="rd-title">
+  <title id="rd-title">Data flow of UnpackOne and Pack functions with caller-owned buffers</title>
+  <defs>
+    <marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--run)"/></marker>
+    <marker id="aw2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--warn)"/></marker>
+  </defs>
+  <text x="20" y="20" class="lbl muted">CALLER-OWNED</text>
+  <text x="400" y="20" class="lbl muted">resp.h (no state)</text>
+  <text x="730" y="20" class="lbl muted">RESULT</text>
+
+  <rect x="20" y="40" width="250" height="60" rx="8" class="box plain"/>
+  <text x="145" y="64" text-anchor="middle" font-weight="600">stream bytes</text>
+  <text x="145" y="84" text-anchor="middle" class="lbl muted">e.g. std::string kept across reads</text>
+  <rect x="20" y="130" width="250" height="60" rx="8" class="box plain"/>
+  <text x="145" y="154" text-anchor="middle" font-weight="600">scratch RespValue[N]</text>
+  <text x="145" y="174" text-anchor="middle" class="lbl muted">array children in contiguous ranges</text>
+  <rect x="20" y="270" width="250" height="60" rx="8" class="box plain"/>
+  <text x="145" y="294" text-anchor="middle" font-weight="600">out std::string</text>
+  <text x="145" y="314" text-anchor="middle" class="lbl muted">append-only target</text>
+
+  <rect x="390" y="70" width="230" height="90" rx="8" class="box lib"/>
+  <text x="505" y="98" text-anchor="middle" font-weight="600">UnpackOne(input, scratch,</text>
+  <text x="505" y="116" text-anchor="middle" font-weight="600">capacity, limits)</text>
+  <text x="505" y="140" text-anchor="middle" class="lbl muted">decodes at most one value</text>
+  <rect x="390" y="270" width="230" height="60" rx="8" class="box lib"/>
+  <text x="505" y="294" text-anchor="middle" font-weight="600">PackCommand / Pack*</text>
+  <text x="505" y="314" text-anchor="middle" class="lbl muted">appends encoded RESP2</text>
+
+  <rect x="712" y="60" width="284" height="140" rx="8" class="box plain"/>
+  <text x="854" y="84" text-anchor="middle" font-weight="600">RespResult</text>
+  <text x="722" y="106" class="lbl">status: kOk · kNeedMore · kError · kNoMemory</text>
+  <text x="722" y="126" class="lbl">consumed: bytes used on kOk</text>
+  <text x="722" y="146" class="lbl">value → scratch[0]; error details</text>
+
+  <path d="M270,70 L388,100" class="e-run" marker-end="url(#ar2)"/>
+  <text x="290" y="62" class="lbl-r">string_view input</text>
+  <path d="M270,160 L388,135" class="e-run" marker-end="url(#ar2)"/>
+  <text x="305" y="130" class="lbl-r">writes nodes</text>
+  <path d="M620,115 L710,115" class="e-run" marker-end="url(#ar2)"/>
+  <path d="M388,300 L272,300" class="e-run" marker-end="url(#ar2)"/>
+  <text x="300" y="292" class="lbl-r">append</text>
+
+  <path d="M850,200 C850,235 300,235 200,102" class="e-warn" marker-end="url(#aw2)"/>
+  <text x="330" y="254" class="lbl-w">text fields are string_views into input: keep input unmodified while reading</text>
+
+  <text x="722" y="170" class="lbl">kNeedMore → keep bytes, append, retry</text>
+  <text x="722" y="188" class="lbl muted">kOk → use value, then erase consumed</text>
+</svg>
+</div>
+
+<h2 id="signal_backtrace">signal_backtrace: handler modes</h2>
+<p>Users: C/C++ processes that want diagnostics on fatal signals. Entry point:
+  <a href="signal_backtrace/include/shbt/shbt.h"><code>include/shbt/shbt.h</code></a>
+  (<code>shbt_register_fatal_handlers</code>, <code>shbt_register_signal_handler</code>,
+  <code>shbt_enable_worker_mode</code>, <code>shbt_set_worker_timeout_ms</code>). Handler:
+  <a href="signal_backtrace/src/shbt_signal.c"><code>shbt_signal.c</code></a>; worker:
+  <a href="signal_backtrace/src/shbt_worker.c"><code>shbt_worker.c</code></a>; unwinding:
+  <a href="signal_backtrace/src/shbt_backtrace.cpp"><code>shbt_backtrace.cpp</code></a> (libunwind into
+  <code>thread_local</code> frame buffers). Compatibility of all <code>shbt</code> names is a red line
+  (<a href="DECISIONS.md#d003-integrate-shbt-as-signal_backtrace-behind-a-cmake-backed-makefile-adapter">D003</a>).</p>
+<div class="diagram">
+<svg viewBox="0 0 1000 450" role="img" aria-labelledby="sb-title">
+  <title id="sb-title">Sequence diagrams for best-effort mode and worker mode</title>
+  <defs>
+    <marker id="ak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--fg)"/></marker>
+    <marker id="aw3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--warn)"/></marker>
+  </defs>
+  <style>.ll{stroke:var(--line);stroke-width:1.2;stroke-dasharray:4 4}.msg{stroke:var(--fg);stroke-width:1.4;fill:none}</style>
+
+  <text x="20" y="22" font-weight="600">Best-effort mode (default)</text>
+  <rect x="40" y="36" width="170" height="34" rx="6" class="box plain"/>
+  <text x="125" y="58" text-anchor="middle" class="lbl">faulting thread</text>
+  <rect x="270" y="36" width="170" height="34" rx="6" class="box plain"/>
+  <text x="355" y="58" text-anchor="middle" class="lbl">stderr / user callback</text>
+  <line x1="125" y1="70" x2="125" y2="215" class="ll"/>
+  <line x1="355" y1="70" x2="355" y2="215" class="ll"/>
+  <text x="135" y="94" class="lbl">signal → shbt_sigaction_handler</text>
+  <path d="M125,120 L353,120" class="msg" marker-end="url(#ak)"/>
+  <text x="135" y="114" class="lbl">print signal info</text>
+  <path d="M125,160 L353,160" class="msg" marker-end="url(#ak)"/>
+  <text x="135" y="154" class="lbl">unwind own stack + demangle, print</text>
+  <path d="M125,200 L353,200" class="msg" marker-end="url(#ak)"/>
+  <text x="135" y="194" class="lbl">callback(sig) in signal context</text>
+  <text x="20" y="236" class="lbl">apply exit action: EXIT · RETURN · RERAISE</text>
+
+  <text x="500" y="22" font-weight="600">Worker mode (API or SHBT_WORKER_MODE=1)</text>
+  <rect x="500" y="36" width="140" height="34" rx="6" class="box plain"/>
+  <text x="570" y="58" text-anchor="middle" class="lbl">faulting thread</text>
+  <rect x="680" y="36" width="130" height="34" rx="6" class="box plain"/>
+  <text x="745" y="58" text-anchor="middle" class="lbl">event slots + pipe</text>
+  <rect x="830" y="36" width="130" height="34" rx="6" class="box plain"/>
+  <text x="895" y="58" text-anchor="middle" class="lbl">worker thread</text>
+  <line x1="570" y1="70" x2="570" y2="360" class="ll"/>
+  <line x1="745" y1="70" x2="745" y2="360" class="ll"/>
+  <line x1="895" y1="70" x2="895" y2="360" class="ll"/>
+  <path d="M570,100 L743,100" class="msg" marker-end="url(#ak)"/>
+  <text x="578" y="94" class="lbl">claim slot, copy siginfo</text>
+  <path d="M570,135 L743,135" class="msg" marker-end="url(#ak)"/>
+  <text x="578" y="129" class="lbl">write slot index byte</text>
+  <path d="M745,165 L893,165" class="msg" marker-end="url(#ak)"/>
+  <text x="753" y="159" class="lbl">read index</text>
+  <text x="885" y="196" class="lbl" text-anchor="end">print signal</text>
+  <text x="885" y="220" class="lbl-w" text-anchor="end">backtrace of</text>
+  <text x="885" y="236" class="lbl-w" text-anchor="end">current thread</text>
+  <text x="885" y="252" class="lbl-w" text-anchor="end">(see gap below)</text>
+  <text x="885" y="276" class="lbl" text-anchor="end">callback(sig)</text>
+  <path d="M893,300 L747,300" class="msg" marker-end="url(#ak)"/>
+  <text x="757" y="294" class="lbl">done = true</text>
+  <path d="M743,330 L572,330" class="msg" marker-end="url(#ak)"/>
+  <text x="580" y="324" class="lbl">polls done ≤ timeout</text>
+  <text x="510" y="386" class="lbl">timeout (default 2000 ms) → prints "worker timed out"</text>
+  <text x="510" y="406" class="lbl">no worker / no free slot → prints "worker unavailable"</text>
+  <text x="510" y="426" class="lbl">then apply exit action: EXIT · RETURN · RERAISE</text>
+</svg>
+</div>
+<div class="note"><strong>Known gap (source reading, not runtime-verified):</strong> the worker calls
+  <code>shbt_print_backtrace()</code>, which runs <code>unw_getcontext</code> on the current (worker) thread, and
+  <code>shbt_worker_submit_signal_event</code> ignores <code>ucontext</code>. Worker-mode frames are therefore likely the
+  worker's stack, not the faulting thread's. Tests only assert that <code>Backtrace:</code> appears
+  (<a href="signal_backtrace/test/expect_failure.cmake">expect_failure.cmake</a>).</div>
+<ul>
+  <li>Alternate signal stacks are per thread (<a href="signal_backtrace/src/shbt_altstack.c"><code>shbt_altstack.c</code></a>).</li>
+  <li>Demangler: built-in allocation-free IA64 by default; <code>SHBT_DEMANGLER=ABI</code> allocates and is unsafe in handlers.</li>
+  <li>macOS: <code>thread_local</code> buffers make <code>libshbt.dylib</code> non-unloadable; <code>dlclose_*</code> and
+    <code>altstack_retry</code> tests run on Linux only (deferred in D003).</li>
+</ul>
+
+<h2 id="concurrent_queue">concurrent_queue: where each queue contends</h2>
+<p>Users: experiments and benchmarks of MPMC queues. Headers under
+  <a href="concurrent_queue/include/concurrent_queue/">include/concurrent_queue/</a>; tests in
+  <a href="concurrent_queue/tests/test_queues.cpp">tests/test_queues.cpp</a>; driver in
+  <a href="concurrent_queue/benchmarks/bench_queues.cpp">benchmarks/bench_queues.cpp</a>. Each queue owns its own
+  storage; queues share nothing.</p>
+<table>
+  <tr><th>Queue</th><th>Storage</th><th>Contention point</th><th>Ordering / lifecycle</th></tr>
+  <tr><td><code>TwoLockQueue</code></td><td>linked list</td><td>tail mutex (producers), head mutex (consumers)</td><td>FIFO</td></tr>
+  <tr><td><code>LockFreeQueue</code></td><td>Michael-Scott linked list</td><td>CAS on head / tail</td><td>FIFO; nodes reclaimed only at destruction</td></tr>
+  <tr><td><code>VyukovBoundedQueue</code></td><td>bounded ring, per-slot sequence</td><td>global enqueue / dequeue positions</td><td>FIFO, bounded</td></tr>
+  <tr><td><code>ShardedVyukovQueue</code></td><td>16 Vyukov shards by default</td><td>per-shard positions; consumers scan round-robin</td><td>FIFO per shard only, not global</td></tr>
+  <tr><td><code>SimpleConcurrentQueue</code></td><td>per-producer block sub-queues</td><td>consumer CAS on each sub-queue head</td><td>per-producer order</td></tr>
+  <tr><td><code>moodycamel::ConcurrentQueue</code></td><td>vendored third-party reference</td><td>—</td><td>reference baseline</td></tr>
+</table>
+
+<h2 id="small">conn_util and computational_geometry</h2>
+<div class="cards">
+  <div class="card">
+    <h3>conn_util</h3>
+    <p>Compiled helpers for networking code (<a href="conn_util/src/">src/</a>, <a href="conn_util/include/conn_util/">include/conn_util/</a>).</p>
+    <ul>
+      <li><code>Endpoint</code>: parse / format IPv4 <code>host:port</code>, convert to <code>sockaddr_in</code>.</li>
+      <li><code>CreateTcpListenSocket</code> / <code>CreateTcpClientSocket</code> / <code>SetNonBlocking</code> / <code>SetTcpNoDelay</code>: return or take raw fds; the caller owns returned fds.</li>
+      <li><code>FdNotifier</code>: owns a non-blocking pipe pair (non-copyable); <code>notify()</code> makes <code>readFd()</code> readable, <code>drain()</code> clears it; both return <code>Status</code>.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3>computational_geometry</h3>
+    <p>Header-only value types and algorithms (<a href="computational_geometry/include/computational_geometry/">include/computational_geometry/</a>).</p>
+    <ul>
+      <li>Floating-point comparisons go through <code>config::kEpsilon</code> in <code>common.h</code>.</li>
+      <li><code>FindMinimumEnclosingCircle</code> shuffles its input vector (mutates caller data).</li>
+      <li>Polygon containment treats boundary points as inside; <code>KdTree&lt;T, K&gt;</code> is generic over dimension.</li>
+    </ul>
+  </div>
+</div>
+
+<h2 id="decisions">Decisions and known gaps</h2>
+<ul>
+  <li><a href="DECISIONS.md#d001-adaptive-storage-for-immutable-string-collections">D001</a> adaptive compact block → AVL for string collections.</li>
+  <li><a href="DECISIONS.md#d002-persistent-chunked-hash-trie-for-large-string-collections">D002</a> chunked Hash-Trie for large string collections (hash iteration order).</li>
+  <li><a href="DECISIONS.md#d003-integrate-shbt-as-signal_backtrace-behind-a-cmake-backed-makefile-adapter">D003</a> <code>shbt</code> imported as <code>signal_backtrace</code>; deferred: C++17 lint gate exclusion, macOS <code>dlclose</code> unload.</li>
+  <li>Known gap: worker-mode backtrace source thread (see <a href="#signal_backtrace">signal_backtrace</a>).</li>
+</ul>
+</main>
+<footer>Text overview: <a href="AGENTS.md">AGENTS.md</a> · usage and commands: <a href="README.md">README.md</a>. Describes the current implementation.</footer>
+</body>
+</html>

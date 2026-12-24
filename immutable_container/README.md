@@ -30,6 +30,16 @@ values, use `FindView(key)` and retain the version while reading its result.
 The comparator determines which key matches in either representation.
 [Storage and borrowing contract](../DECISIONS.md#d001-adaptive-storage-for-immutable-string-collections)
 
+The optional `AdaptiveImmutableHash<Value>` backend in
+`immutable_hash_trie.h` supports `PackedString` keys with `PackedString`,
+`UnitValue`, or `double` values. Small versions use the same compact block;
+larger versions promote to a persistent chunked Hash-Trie, tuned through
+`HashTriePolicy`. Promoted versions iterate in hash order, not comparator
+order; sort the results when canonical order is needed. Pass it as the `Tree`
+argument of `ImtMap` or `ImtSet`, for example
+`ImtSet<PackedString, PackedStringLess, RefCountPolicy, AdaptiveImmutableHash<UnitValue, RefCountPolicy>>`.
+[Hash-Trie decision](../DECISIONS.md#d002-persistent-chunked-hash-trie-for-large-string-collections)
+
 ## ImtSet
 
 `immutable_container::ImtSet<Key, Comp, RefCountPolicy>` is the primary
@@ -71,8 +81,10 @@ make bench
 
 When built with `IMMUTABLE_CONTAINER_ENABLE_TEST_HELPERS`, benchmark rows also
 include structural summaries such as node count, zip-list count, entry capacity,
-average fill, and minimum block count. Systems with jemalloc headers and library
-installed can also run:
+average fill, and minimum block count. The jemalloc variant builds a static
+jemalloc from the `thirdparty/jemalloc` submodule, first running
+`git submodule update --init --remote` (network access required) and
+`autogen.sh` / `configure` (autotools required):
 
 ```bash
 make bench-jemalloc
